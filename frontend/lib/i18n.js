@@ -353,6 +353,7 @@ const en = {
   'members.nomineeDocument': 'Nominee {idx} document — {name}',
   'members.noDocumentAttached': 'No document attached',
   'members.verifiedIdentityFile': 'Verified identity file',
+  'members.noDocumentUploaded': 'No document uploaded',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1712,6 +1713,7 @@ const bn = {
   'members.nomineeDocument': 'মনোনীত ব্যক্তি {idx}-এর নথি — {name}',
   'members.noDocumentAttached': 'কোনো নথি সংযুক্ত করা হয়নি',
   'members.verifiedIdentityFile': 'যাচাইকৃত পরিচয় নথি',
+  'members.noDocumentUploaded': 'কোনো নথি আপলোড করা হয়নি',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
