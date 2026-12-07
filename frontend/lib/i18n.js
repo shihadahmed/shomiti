@@ -892,6 +892,7 @@ const en = {
   'common.notFound': 'Not found',
   'common.date': 'Date',
   'common.amount': 'Amount',
+  'common.status': 'Status',
 
   'form.save': 'Save',
   'form.saving': 'Saving...',
@@ -2210,6 +2211,7 @@ const bn = {
   'common.notFound': 'পাওয়া যায়নি',
   'common.date': 'তারিখ',
   'common.amount': 'পরিমাণ',
+  'common.status': 'অবস্থা',
 
   'form.save': 'সংরক্ষণ করুন',
   'form.saving': 'সংরক্ষণ হচ্ছে...',
