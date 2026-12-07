@@ -893,6 +893,7 @@ const en = {
   'common.date': 'Date',
   'common.amount': 'Amount',
   'common.status': 'Status',
+  'common.description': 'Description',
 
   'form.save': 'Save',
   'form.saving': 'Saving...',
@@ -2212,6 +2213,7 @@ const bn = {
   'common.date': 'তারিখ',
   'common.amount': 'পরিমাণ',
   'common.status': 'অবস্থা',
+  'common.description': 'বিবরণ',
 
   'form.save': 'সংরক্ষণ করুন',
   'form.saving': 'সংরক্ষণ হচ্ছে...',
