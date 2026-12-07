@@ -891,6 +891,7 @@ const en = {
   'common.error': 'Something went wrong.',
   'common.notFound': 'Not found',
   'common.date': 'Date',
+  'common.amount': 'Amount',
 
   'form.save': 'Save',
   'form.saving': 'Saving...',
@@ -2208,6 +2209,7 @@ const bn = {
   'common.error': 'কিছু একটা সমস্যা হয়েছে।',
   'common.notFound': 'পাওয়া যায়নি',
   'common.date': 'তারিখ',
+  'common.amount': 'পরিমাণ',
 
   'form.save': 'সংরক্ষণ করুন',
   'form.saving': 'সংরক্ষণ হচ্ছে...',
