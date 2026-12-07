@@ -350,6 +350,7 @@ const en = {
   'members.method': 'Payment Method',
   'members.noPhotoUploaded': 'No photo uploaded',
   'members.noNidDocumentUploaded': 'No NID document uploaded',
+  'members.nomineeDocument': 'Nominee {idx} document — {name}',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1706,6 +1707,7 @@ const bn = {
   'members.method': 'পেমেন্ট মাধ্যম',
   'members.noPhotoUploaded': 'কোনো ছবি আপলোড করা হয়নি',
   'members.noNidDocumentUploaded': 'কোনো জাতীয় পরিচয়পত্রের নথি আপলোড করা হয়নি',
+  'members.nomineeDocument': 'মনোনীত ব্যক্তি {idx}-এর নথি — {name}',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
