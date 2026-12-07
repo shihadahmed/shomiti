@@ -338,6 +338,7 @@ const en = {
   'members.noDocumentsDesc': 'No documents uploaded for this member.',
   'members.noLedger': 'No Ledger Entries',
   'members.noLedgerDesc': 'No ledger entries found for this member.',
+  'members.noLedgerRecords': 'No ledger records',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1682,6 +1683,7 @@ const bn = {
   'members.noDocumentsDesc': 'এই সদস্যের জন্য কোনো নথি আপলোড করা হয়নি।',
   'members.noLedger': 'লেজার এন্ট্রি নেই',
   'members.noLedgerDesc': 'এই সদস্যের জন্য কোনো লেজার এন্ট্রি পাওয়া যায়নি।',
+  'members.noLedgerRecords': 'কোনো লেজার রেকর্ড নেই',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
