@@ -895,6 +895,7 @@ const en = {
   'common.status': 'Status',
   'common.description': 'Description',
   'common.debit': 'Debit',
+  'common.credit': 'Credit',
 
   'form.save': 'Save',
   'form.saving': 'Saving...',
@@ -2216,6 +2217,7 @@ const bn = {
   'common.status': 'অবস্থা',
   'common.description': 'বিবরণ',
   'common.debit': 'ডেবিট',
+  'common.credit': 'ক্রেডিট',
 
   'form.save': 'সংরক্ষণ করুন',
   'form.saving': 'সংরক্ষণ হচ্ছে...',
