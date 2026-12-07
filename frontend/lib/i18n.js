@@ -343,6 +343,7 @@ const en = {
   'members.memberProfile': 'Member Profile',
   'members.memberProfileSubtitle': 'Profile, savings, payments and documents for this member',
   'members.noEmail': 'No email',
+  'members.totalSavings': 'Total Savings',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1692,6 +1693,7 @@ const bn = {
   'members.memberProfile': 'সদস্য প্রোফাইল',
   'members.memberProfileSubtitle': 'এই সদস্যের প্রোফাইল, সঞ্চয়, পেমেন্ট ও নথি',
   'members.noEmail': 'ইমেইল নেই',
+  'members.totalSavings': 'মোট সঞ্চয়',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
