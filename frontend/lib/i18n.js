@@ -1643,6 +1643,8 @@ const bn = {
   'members.newAccount': 'নতুন হিসাব খুলুন',
   'members.accountType': 'হিসাবের ধরন',
   'members.import': 'সদস্য আমদানি',
+  'members.nomineePercentage': 'শতাংশ (%)',
+  'members.searchPlaceholder': 'সদস্য খুঁজুন...',
   'members.tabs.overview': 'ওভারভিউ',
   'members.tabs.savings': 'সঞ্চয়',
   'members.tabs.payments': 'পেমেন্ট',
