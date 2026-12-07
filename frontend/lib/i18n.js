@@ -346,6 +346,7 @@ const en = {
   'members.totalSavings': 'Total Savings',
   'members.accountNumber': 'Account Number',
   'members.schemeType': 'Scheme Type',
+  'members.transactionType': 'Transaction Type',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1698,6 +1699,7 @@ const bn = {
   'members.totalSavings': 'মোট সঞ্চয়',
   'members.accountNumber': 'হিসাব নম্বর',
   'members.schemeType': 'স্কিমের ধরন',
+  'members.transactionType': 'লেনদেনের ধরন',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
