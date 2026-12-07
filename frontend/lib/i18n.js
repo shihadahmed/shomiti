@@ -340,6 +340,8 @@ const en = {
   'members.noLedgerDesc': 'No ledger entries found for this member.',
   'members.noLedgerRecords': 'No ledger records',
   'members.noLedgerRecordsDesc': 'Account ledger entries for this member will appear here.',
+  'members.memberProfile': 'Member Profile',
+  'members.memberProfileSubtitle': 'Profile, savings, payments and documents for this member',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1686,6 +1688,8 @@ const bn = {
   'members.noLedgerDesc': 'এই সদস্যের জন্য কোনো লেজার এন্ট্রি পাওয়া যায়নি।',
   'members.noLedgerRecords': 'কোনো লেজার রেকর্ড নেই',
   'members.noLedgerRecordsDesc': 'এই সদস্যের হিসাবের লেজার এন্ট্রি এখানে দেখাবে।',
+  'members.memberProfile': 'সদস্য প্রোফাইল',
+  'members.memberProfileSubtitle': 'এই সদস্যের প্রোফাইল, সঞ্চয়, পেমেন্ট ও নথি',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
