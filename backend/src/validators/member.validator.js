@@ -138,6 +138,8 @@ export const listMemberRules = [
   query('status').optional().isIn(MEMBER_STATUS_VALUES).withMessage('validation.enum'),
   query('search').optional().trim(),
   query('hasUser').optional().isIn(['true', 'false']),
+  query('sortBy').optional().isIn(['code', 'memberCode', 'createdAt', 'fullName', 'fullNameBn', 'joinDate']).withMessage('validation.enum'),
+  query('sortOrder').optional().isIn(['asc', 'desc']).withMessage('validation.enum'),
 ];
 
 export const memberIdParam = [param('id').isMongoId().withMessage('validation.identifier')];

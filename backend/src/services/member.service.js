@@ -349,9 +349,21 @@ export async function listMembers(query) {
     match.userId = null;
   }
 
+  // Determine sort order - default to memberCode ascending (1 → Last)
+  const allowedSortFields = ['memberCode', 'code', 'createdAt', 'fullName', 'fullNameBn', 'joinDate'];
+  const sortBy = allowedSortFields.includes(query.sortBy) ? query.sortBy : 'code';
+  const sortOrder = query.sortOrder === 'desc' ? -1 : 1;
+  const sort = { [sortBy]: sortOrder };
+
+  // For memberCode/code, add secondary sort by createdAt for stability
+  if (sortBy === 'code' || sortBy === 'memberCode') {
+    sort.createdAt = 1;
+    sort._id = 1;
+  }
+
   const [facet] = await Member.aggregate([
     { $match: match },
-    { $sort: { createdAt: -1 } },
+    { $sort: sort },
     {
       $facet: {
         rows: [
