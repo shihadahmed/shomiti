@@ -306,7 +306,7 @@ export default function MemberProfileView({
                     <div>
                       <h5 className="font-bold text-brand-900 leading-tight">{nom.name}</h5>
                       <span className="text-xs font-medium text-brand-600 capitalize">
-                        {tr(RELATIONSHIP_LABELS[nom.relation] || nom.relation || 'nominee')}
+                        {tr(RELATIONSHIP_LABELS[nom.relation] || 'relationship.other')}
                       </span>
                     </div>
                   </div>
