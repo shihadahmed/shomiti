@@ -354,6 +354,10 @@ const en = {
   'members.noDocumentAttached': 'No document attached',
   'members.verifiedIdentityFile': 'Verified identity file',
   'members.noDocumentUploaded': 'No document uploaded',
+  'members.totalNominees': '{count} nominees',
+  'members.documentAttached': 'Document attached',
+  'members.viewNid': 'View NID',
+  'members.noNominees': 'No nominees added',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'Personal Information & Identification',
@@ -1714,6 +1718,10 @@ const bn = {
   'members.noDocumentAttached': 'কোনো নথি সংযুক্ত করা হয়নি',
   'members.verifiedIdentityFile': 'যাচাইকৃত পরিচয় নথি',
   'members.noDocumentUploaded': 'কোনো নথি আপলোড করা হয়নি',
+  'members.totalNominees': 'মোট {count} জন মনোনীত',
+  'members.documentAttached': 'নথি সংযুক্ত',
+  'members.viewNid': 'এনআইডি দেখুন',
+  'members.noNominees': 'কোনো মনোনীত ব্যক্তি যোগ করা হয়নি',
 
   // Member Registration Form - Section Headers
   'members.section.personalInfo': 'ব্যক্তিগত তথ্য ও পরিচয়পত্র',
