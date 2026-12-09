@@ -56,6 +56,19 @@ export const paySavingsDueRules = [
   body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
 ];
 
+export const monthlyPayPeriodParam = [
+  param('period').matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
+];
+
+export const payMonthlySavingsRules = [
+  ...monthlyPayPeriodParam,
+  body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
+  body('providerRef').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('senderNumber').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
+  body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
+];
+
 export const verifyPaymentRules = [
   param('id').isMongoId().withMessage('validation.identifier'),
   body('approved').isBoolean().withMessage('validation.boolean'),
@@ -117,7 +130,8 @@ export const listMemberPaymentsRules = [
   query('search').optional().trim(),
 ];
 
-export const createOfflinePaymentRules = [  body('dueId').optional({ values: 'falsy' }).isMongoId().withMessage('validation.identifier'),
+export const createOfflinePaymentRules = [
+  body('dueId').optional({ values: 'falsy' }).isMongoId().withMessage('validation.identifier'),
   body('memberId').optional({ values: 'falsy' }).isMongoId().withMessage('validation.identifier'),
   body('savingsType').optional({ values: 'falsy' }).isIn(SAVINGS_TYPE_VALUES).withMessage('validation.enum'),
   body('period').optional({ values: 'falsy' }).trim().isLength({ min: 1, max: 20 }),
@@ -137,4 +151,23 @@ export const createOfflinePaymentRules = [  body('dueId').optional({ values: 'fa
     if (req.body.savingsType && req.body.period) return true;
     throw new Error('validation.required');
   }),
+];
+
+export const createManualEntryRules = [
+  body('memberId').isMongoId().withMessage('validation.identifier'),
+  body('savingsType').isIn(SAVINGS_TYPE_VALUES).withMessage('validation.enum'),
+  body('period').trim().isLength({ min: 1, max: 20 }),
+  body('amount').custom((value) => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('validation.amount');
+    if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('validation.amountFormat');
+    return true;
+  }),
+  body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
+  body('paidAt').optional().isISO8601().withMessage('validation.date'),
+  body('providerRef').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('senderNumber').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
+  body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
+  body('isCustomAmount').optional().isBoolean(),
 ];

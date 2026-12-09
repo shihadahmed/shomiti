@@ -4,12 +4,16 @@ import ApiError from '../utils/ApiError.js';
 import { PAYMENT_STATUS, ROLES } from '../config/constants.js';
 import * as savingsService from '../services/savings.service.js';
 import * as schemeService from '../services/scheme.service.js';
+import { payMonthlySaving as payMonthlySavingService } from '../services/monthly-savings.service.js';
 import {
   buildPaymentReceiptPdf,
   buildMemberStatementPdf,
 } from '../services/receipt.service.js';
 
 export const listDues = asyncHandler(async (req, res) => {
+  // Ensure current period dues exist and refresh overdue status for admin view
+  await savingsService.ensureCurrentPeriodDues(req.user, req);
+  await savingsService.refreshOverdueDuesIfNeeded();
   const result = await savingsService.listDues(req.query);
   res.json({ success: true, data: result });
 });
@@ -21,6 +25,9 @@ export const myDues = asyncHandler(async (req, res) => {
       data: { items: [], meta: { total: 0, page: 1, limit: 20, pages: 0 } },
     });
   }
+  // Ensure current period dues exist and refresh overdue status
+  await savingsService.ensureCurrentPeriodDues(req.user, req);
+  await savingsService.refreshOverdueDuesIfNeeded();
   const result = await savingsService.listDues({
     ...req.query,
     memberId: String(req.user.memberId),
@@ -68,6 +75,24 @@ export const submitOfflinePayment = asyncHandler(async (req, res) => {
     message: result.duplicate
       ? 'Payment already submitted.'
       : 'Payment submitted for verification.',
+  });
+});
+
+export const createManualEntry = asyncHandler(async (req, res) => {
+  const idempotencyKey = req.get('idempotency-key') || undefined;
+  const result = await savingsService.createManualSavingsEntry(
+    req.body,
+    req.user,
+    req,
+    { idempotencyKey },
+  );
+
+  res.status(result.duplicate ? 200 : 201).json({
+    success: true,
+    data: result,
+    message: result.duplicate
+      ? 'Manual entry already exists.'
+      : 'Manual savings entry created successfully.',
   });
 });
 
@@ -154,6 +179,29 @@ export const verifyPayment = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { payment: result }, message });
 });
 
+export const payMonthlySaving = asyncHandler(async (req, res) => {
+  const idempotencyKey = req.get('idempotency-key') || undefined;
+  const result = await payMonthlySavingService(
+    req.params.period,
+    { ...req.body, slipFile: req.file },
+    req.user,
+    req,
+    { idempotencyKey },
+  );
+
+  const message = result.needsOfflineVerification
+    ? 'Payment submitted for verification.'
+    : result.duplicate
+      ? 'Payment already recorded.'
+      : 'Payment processed successfully.';
+
+  res.status(result.duplicate ? 200 : 201).json({
+    success: true,
+    data: result,
+    message,
+  });
+});
+
 export const listPaymentSlips = asyncHandler(async (req, res) => {
   const result = await savingsService.listPaymentSlips(req.query);
   res.json({ success: true, data: result });
@@ -216,6 +264,9 @@ export const mySavingsDashboard = asyncHandler(async (req, res) => {
       },
     });
   }
+  // Ensure current period dues exist and refresh overdue status
+  await savingsService.ensureCurrentPeriodDues(req.user, req);
+  await savingsService.refreshOverdueDuesIfNeeded();
   const dashboard = await savingsService.getMemberSavingsDashboard(String(req.user.memberId));
   res.json({ success: true, data: dashboard });
 });
@@ -274,6 +325,7 @@ export default {
   paymentSlipDetail,
   myPayments,
   submitOfflinePayment,
+  createManualEntry,
   paymentSlip,
   paymentReceipt,
   generateDues,
@@ -286,4 +338,5 @@ export default {
   memberStatement,
   memberStatementExport,
   memberStatementPdf,
+  payMonthlySaving,
 };

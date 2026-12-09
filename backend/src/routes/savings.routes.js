@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { requireRoles, requireStaff } from '../middleware/authorize.js';
+import { requireRoles, requireStaff, requirePermission } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { uploadSlipSingle } from '../middleware/upload.js';
 import { ROLES } from '../config/constants.js';
@@ -14,7 +14,9 @@ import {
   generateDuesRules,
   updateSavingsSettingsRules,
   createOfflinePaymentRules,
+  createManualEntryRules,
   listMemberPaymentsRules,
+  payMonthlySavingsRules,
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
 import * as settingsController from '../controllers/savings-settings.controller.js';
@@ -52,6 +54,16 @@ router.post(
   validate,
   savingsController.submitOfflinePayment,
 );
+
+// Manual savings entry for any member (requires savings.manual_entry_all permission)
+router.post(
+  '/manual-entry',
+  requirePermission('savings.manual_entry_all'),
+  createManualEntryRules,
+  validate,
+  savingsController.createManualEntry,
+);
+
 router.get(
   '/payments/:id/slip',
   dueIdParam,
@@ -69,6 +81,16 @@ router.get(
 router.get('/statement', savingsController.memberStatement);
 router.get('/statement/pdf', savingsController.memberStatementPdf);
 router.get('/statement/export', savingsController.memberStatementExport);
+
+// Member monthly savings payment (computed due created at payment time)
+router.post(
+  '/my/months/:period/pay',
+  requireRoles(ROLES.MEMBER),
+  uploadSlipSingle('slip'),
+  payMonthlySavingsRules,
+  validate,
+  savingsController.payMonthlySaving,
+);
 
 // Staff endpoints below
 router.use(requireStaff);

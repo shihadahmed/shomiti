@@ -2,12 +2,18 @@ import mongoose from 'mongoose';
 import Member from '../models/Member.js';
 import SavingsDue from '../models/SavingsDue.js';
 import Payment from '../models/Payment.js';
+import SavingsAccount from '../models/SavingsAccount.js';
+import SavingsTransaction from '../models/SavingsTransaction.js';
 import ApiError from '../utils/ApiError.js';
-import { PAYMENT_STATUS, SAVINGS_TYPES, SAVINGS_DUE_STATUS } from '../config/constants.js';
+import { PAYMENT_STATUS, SAVINGS_TYPES, SAVINGS_DUE_STATUS, TRANSACTION_TYPES, TRANSACTION_STATUS } from '../config/constants.js';
 import {
   getSavingsSettings,
   settingsRules,
 } from './savings-settings.service.js';
+import { nextDocNo } from '../utils/sequence.js';
+import { writeAudit } from '../utils/audit.js';
+import { paySavingsDue } from './savings.service.js';
+import { nowInDhaka } from './savings.service.js';
 
 const DHAKA_TZ = 'Asia/Dhaka';
 /** Bangladesh has observed UTC+6 without DST since 2009. */
@@ -215,6 +221,101 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
   });
 }
 
+/**
+ * Ensures a monthly SavingsDue row exists for the member/period at live prices.
+ * Creates or refreshes the row only when payment starts.
+ */
+export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null } = {}) {
+  assertObjectId(memberId, 'member');
+  const state = await getMonthlySavingsState(memberId, { now });
+  const periodEntry = state.periods.find((p) => p.period === period);
+  if (!periodEntry) {
+    const existing = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
+    if (existing) {
+      throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
+    }
+    throw ApiError.badRequest('That month is not payable for this member.', 'PERIOD_NOT_PAYABLE');
+  }
+
+  if (periodEntry.pendingPayment) {
+    throw ApiError.conflict('A payment for this month is already pending.', 'PAYMENT_ALREADY_PENDING');
+  }
+
+  const effectiveRules = settingsRules(await getSavingsSettings());
+  const principalPaisa = periodEntry.principalPaisa;
+  const lateFeePaisa = periodEntry.lateFeePaisa;
+  const lateFeePercent = effectiveRules.lateFeePercent;
+  const totalDuePaisa = periodEntry.totalPaisa;
+  const dueDate = periodEntry.dueDate;
+  const status = periodEntry.status;
+
+  try {
+    const due = await SavingsDue.findOneAndUpdate(
+      { member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: { $nin: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.CANCELLED] } },
+      {
+        $set: { principalPaisa, lateFeePaisa, lateFeePercent, totalDuePaisa, dueDate, status },
+        $setOnInsert: {
+          dueNo: await nextDocNo('DUE', 'savings-due', { date: dueDate }),
+          member: memberId,
+          savingsType: SAVINGS_TYPES.MONTHLY,
+          period,
+          createdBy: actor._id,
+        },
+      },
+      { new: true, upsert: true, session },
+    );
+    if (!due) {
+      throw new Error('syncMonthlyDue: upsert did not return a document');
+    }
+
+    await writeAudit({
+      actor: actor._id,
+      action: 'savings_due.monthly_synced',
+      entityType: 'SavingsDue',
+      entityId: due._id,
+      after: {
+        dueNo: due.dueNo,
+        member: String(due.member),
+        savingsType: due.savingsType,
+        period: due.period,
+        principalPaisa: due.principalPaisa,
+        lateFeePaisa: due.lateFeePaisa,
+        lateFeePercent: due.lateFeePercent,
+        totalDuePaisa: due.totalDuePaisa,
+        dueDate: due.dueDate,
+        status: due.status,
+      },
+      req,
+      session,
+    });
+
+    return due;
+  } catch (error) {
+    if (error?.code === 11000) {
+      const existing = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period });
+      if (existing?.status === SAVINGS_DUE_STATUS.PAID) {
+        throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
+      }
+    }
+    throw error;
+  }
+}
+
+/**
+ * Member-initiated payment for a computed monthly period.
+ * Creates the due at live prices, then delegates to the existing paySavingsDue.
+ */
+export async function payMonthlySaving(period, payload, actor, req, { idempotencyKey } = {}) {
+  if (!actor?.memberId) {
+    throw ApiError.forbidden('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
+  }
+  const memberId = String(actor.memberId);
+
+  const due = await syncMonthlyDue(memberId, period, actor, req);
+  const amountTaka = String(due.totalDuePaisa / 100);
+  return paySavingsDue(due._id, { ...payload, amount: amountTaka }, actor, req, { idempotencyKey });
+}
+
 export default {
   periodOf,
   dayOfMonth,
@@ -223,4 +324,6 @@ export default {
   listMonthlyPeriods,
   buildMonthlyState,
   getMonthlySavingsState,
+  syncMonthlyDue,
+  payMonthlySaving,
 };
