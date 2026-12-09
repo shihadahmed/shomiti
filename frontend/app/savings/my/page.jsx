@@ -68,6 +68,8 @@ export default function MySavingsPage() {
   const duesSummary = dashboard.duesSummary || { dueCount: 0, overdueCount: 0, totalDueCount: 0, totalDuePaisa: 0 };
   const recentTransactions = dashboard.recentTransactions || [];
   const enrolledSchemes = dashboard.enrolledSchemes || [];
+  const monthly = dashboard.monthly || {};
+  const monthlySummary = monthly.summary || {};
 
   return (
     <AppShell>
@@ -96,7 +98,7 @@ export default function MySavingsPage() {
       </div>
 
       {/* Summary Stats */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
           label={tr('savings.totalBalance')}
           value={formatMoney(totalBalance)}
@@ -121,6 +123,15 @@ export default function MySavingsPage() {
           icon="target"
           tone="purple"
         />
+        {monthlySummary?.unpaidCount > 0 && (
+          <StatCard
+            label={tr('savings.unpaidMonths')}
+            value={`${monthlySummary.unpaidCount} (${formatMoney(monthlySummary.totalPaisa)})`}
+            icon="alert"
+            tone={monthlySummary.overdueCount > 0 ? 'rose' : 'amber'}
+            href="/savings/my/dues"
+          />
+        )}
       </div>
 
       {/* Savings Accounts */}
