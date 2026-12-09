@@ -263,6 +263,7 @@ export const mySavingsDashboard = asyncHandler(async (req, res) => {
         accounts: [],
         totalBalancePaisa: 0,
         duesSummary: { dueCount: 0, overdueCount: 0, totalDueCount: 0, totalDuePaisa: 0 },
+        monthly: null,
         recentTransactions: [],
         enrolledSchemes: [],
       },
@@ -271,6 +272,7 @@ export const mySavingsDashboard = asyncHandler(async (req, res) => {
   // Ensure current period dues exist and refresh overdue status
   await savingsService.ensureCurrentPeriodDues(req.user, req);
   await savingsService.refreshOverdueDuesIfNeeded();
+  await import('../services/monthly-savings.service.js').then(m => m.runReminderSafetyNet(req.user, req)).catch(() => {});
   const dashboard = await savingsService.getMemberSavingsDashboard(String(req.user.memberId));
   res.json({ success: true, data: dashboard });
 });
