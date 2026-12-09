@@ -107,6 +107,23 @@ shomiti/
 | `npm test` | Run backend tests |
 | `npm run setup` | Install everything and build the frontend |
 
+## Savings due automation (cron)
+
+Monthly dues (৳10,000, due by the 20th) and half-yearly dues are created **lazily**: opening a dashboard or dues page generates any missing current-period dues and refreshes overdue records with the configured late fee. This works without a background timer, so restarts and shared hosting cannot skip a cycle.
+
+For a guaranteed daily pass, add an external scheduler that calls the secret-protected endpoint:
+
+```bash
+# cPanel Cron Jobs — daily at 00:10 Asia/Dhaka
+curl -X POST "https://your-domain.com/api/cron/run-savings-cycle" \
+  -H "x-cron-secret: $CRON_SECRET"
+```
+
+- `CRON_SECRET` must be set in `backend/.env` (see `backend/.env.example`).
+- `GET` is also accepted, e.g. `curl "https://your-domain.com/api/cron/run-savings-cycle?secret=..."`.
+- The JSON response reports `generatedCount`, `overdueUpdatedCount` and the active `period`.
+- The endpoint is idempotent: the unique `(member, savingsType, period)` index means re-runs never duplicate dues.
+
 ## Default seeded accounts
 
 The backend creates these users on startup if they do not already exist (values are configurable through `SEED_*` environment variables):
@@ -137,7 +154,7 @@ Permissions are granular (`members.view`, `savings.configure`, `roles.assign`, .
 ## Security notes
 
 - Authentication uses a JWT stored in an httpOnly cookie (`sn_token`), with a bearer token also returned by the login endpoint.
-- All mutating API calls require the `X-Requested-With: XMLHttpRequest` header (CSRF mitigation).
+- All mutating API calls require the `X-Requested-With: XMLHttpRequest` header (CSRF mitigation). The cron endpoint is exempt because it authenticates with `CRON_SECRET`.
 - Rate limiting is applied globally and to login/password endpoints.
 - Passwords are hashed with bcrypt (`BCRYPT_ROUNDS`, default 12).
 - Helmet security headers and an explicit CORS allowlist are enabled.

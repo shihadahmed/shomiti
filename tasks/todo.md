@@ -1,48 +1,43 @@
-# Member Management: Sort & Pagination Enhancement
+# Implementation Plan: Role-Based Manual Savings Entry System
 
 ## Overview
-Update the Member Management list to support explicit serial order sorting (1 to Last / Last to 1) and selectable page size (10, 25, 50, 100 rows per page).
+Implement a granular RBAC permission `savings.manual_entry_all` that allows authorized staff (super_admin, treasurer, admin) to create manual savings entries for any member. Standard members can only submit payments for their own unpaid dues. The system includes backend enforcement, audit logging, and full EN/BN localization.
 
 ## Task List
 
-### Phase 1: Backend - Sort & Pagination Support
+### Phase 1: Backend Permission & Configuration
+- [x] Task 1: Add `savings.manual_entry_all` permission to `backend/src/config/constants.js` (PERMISSION_CATEGORIES, ALL_PERMISSIONS, DEFAULT_SYSTEM_ROLES for super_admin and treasurer)
+- [x] Task 2: Add EN/BN translations for the new permission in `frontend/lib/i18n.js`
 
-- [x] **Task 1**: Update `member.service.js` - `listMembers` function to accept `sortBy` and `sortOrder` parameters, default to `memberCode` ascending
-- [x] **Task 2**: Update `member.validator.js` - Add validation for `sortBy` and `sortOrder` query parameters
-- [x] **Task 3**: Ensure pagination utility supports limit up to 100 (already done, verify)
+### Phase 2: Backend API Implementation
+- [x] Task 3: Add validation rules `createManualEntryRules` in `backend/src/validators/savings.validator.js`
+- [x] Task 4: Add service function `createManualSavingsEntry` in `backend/src/services/savings.service.js`
+- [x] Task 5: Add controller `createManualEntry` in `backend/src/controllers/savings.controller.js`
+- [x] Task 6: Add route `POST /savings/manual-entry` in `backend/src/routes/savings.routes.js` with `requirePermission('savings.manual_entry_all')`
 
-### Phase 2: Frontend - State & Query Parameters
+### Phase 3: Frontend - Roles & Permissions UI
+- [x] Task 7: Add `savings.manual_entry_all` to PERMISSION_CATEGORIES in `frontend/app/roles/page.jsx`
 
-- [x] **Task 4**: Add `sortBy`, `sortOrder`, and `limit` state to `MembersPage.jsx`
-- [x] **Task 5**: Update `queryParams` memo to include sort and limit parameters
-- [x] **Task 6**: Add handlers for sort change and page size change (reset page to 1)
+### Phase 4: Frontend - Savings Page Manual Entry
+- [x] Task 8: Add "Manual Savings Entry" button on `/savings` page for users with `savings.manual_entry_all` permission
+- [x] Task 9: Create ManualEntryModal component with member search, savings type/period selection, amount, method, date, reference, slip, remarks
+- [x] Task 10: Integrate modal with API call to `/savings/manual-entry`
 
-### Phase 3: Frontend - UI Components
+### Phase 5: Frontend - Member Self-Service (Own Dues Only)
+- [x] Task 11: Ensure `/savings/my/dues` or `/savings/my` allows members to submit manual payment only for their own unpaid/pending dues (existing `createOfflinePayment` already handles this)
 
-- [x] **Task 7**: Add Sort dropdown in filter bar with "Serial: 1 → Last" and "Serial: Last → 1" options
-- [x] **Task 8**: Add clickable sort toggle on MEMBER CODE column header
-- [x] **Task 9**: Add page size selector (10/25/50/100) in filter bar or pagination footer
-- [x] **Task 10**: Update `Pagination` component or filter bar to show page size selector
+### Phase 6: Verification
+- [x] Task 12: Build frontend and verify no errors
+- [x] Task 13: Test backend API manually or via existing tests (all 59 tests pass)
 
-### Phase 4: Localization (i18n)
-
-- [x] **Task 11**: Add English translations for new sort and page size labels
-- [x] **Task 12**: Add Bengali translations for new sort and page size labels
-
-### Phase 5: Verification
-
-- [x] **Task 13**: Test backend API with various sort and page size combinations (tests pass)
-- [x] **Task 14**: Test frontend UI interactions and persistence (build succeeds)
-- [x] **Task 15**: Verify Bengali/English language switching works correctly
-
-## Checkpoint: After Phase 1-2
-- [x] Backend API accepts and applies sort/page size parameters
-- [x] Frontend state management works correctly
-
-## Checkpoint: After Phase 3-4
-- [x] UI components render correctly in both languages
-- [x] Filter bar stays aligned on one row
-
-## Checkpoint: Complete
-- [x] All acceptance criteria met
-- [x] Ready for review
+## Acceptance Criteria
+- [ ] `savings.manual_entry_all` permission exists in constants and roles UI
+- [ ] Super_admin and treasurer have this permission by default
+- [ ] Users with permission see "Manual Savings Entry" button on `/savings`
+- [ ] Modal allows selecting any active member, savings type/period, amount, method, date, reference, slip, remarks
+- [ ] Backend rejects requests from users without permission (403)
+- [ ] Backend rejects if targetMemberId !== req.user.memberId for non-authorized users
+- [ ] Duplicate entries blocked (paid/pending dues)
+- [ ] AuditLog records performedBy, targetMember, amountPaisa, method, timestamp
+- [ ] All text works in English and Bengali with zero raw keys
+- [ ] Build succeeds
