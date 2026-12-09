@@ -40,8 +40,8 @@ const journalEntrySchema = new mongoose.Schema(
   },
 );
 
-journalEntrySchema.pre('validate', function validateBalance(next) {
-  if (!Array.isArray(this.lines) || this.lines.length < 2) return next();
+journalEntrySchema.pre('validate', async function validateBalance() {
+  if (!Array.isArray(this.lines) || this.lines.length < 2) return;
 
   const debit = this.lines.reduce((sum, line) => sum + Number(line.debitPaisa || 0), 0);
   const credit = this.lines.reduce((sum, line) => sum + Number(line.creditPaisa || 0), 0);
@@ -50,9 +50,8 @@ journalEntrySchema.pre('validate', function validateBalance(next) {
   this.totalCreditPaisa = credit;
 
   if (debit !== credit) {
-    return next(new Error(`Journal entry is unbalanced (debit ${debit} != credit ${credit})`));
+    throw new Error(`Journal entry is unbalanced (debit ${debit} != credit ${credit})`);
   }
-  return next();
 });
 
 journalEntrySchema.virtual('totalDebit').get(function totalDebit() {
@@ -67,9 +66,9 @@ journalEntrySchema.virtual('totalCredit').get(function totalCredit() {
  * The ledger is append-only. Posted entries can never be edited or deleted;
  * corrections must be made with a new, balanced reversing entry.
  */
-journalEntrySchema.pre('save', function preventJournalUpdate(next) {
-  if (this.isNew) return next();
-  return next(new Error('Journal entries are immutable. Post a reversing entry instead.'));
+journalEntrySchema.pre('save', async function preventJournalUpdate() {
+  if (this.isNew) return;
+  throw new Error('Journal entries are immutable. Post a reversing entry instead.');
 });
 
 for (const operation of [
@@ -81,8 +80,8 @@ for (const operation of [
   'deleteMany',
   'findOneAndDelete',
 ]) {
-  journalEntrySchema.pre(operation, function preventJournalMutation(next) {
-    return next(new Error('Journal entries are immutable. Post a reversing entry instead.'));
+  journalEntrySchema.pre(operation, async function preventJournalMutation() {
+    throw new Error('Journal entries are immutable. Post a reversing entry instead.');
   });
 }
 
