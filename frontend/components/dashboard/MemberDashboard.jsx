@@ -59,6 +59,8 @@ export default function MemberDashboard() {
   const accounts = dashboardData?.accounts || [];
   const dues = dashboardData?.dues || { items: [], summary: {} };
   const transactions = dashboardData?.transactions || { items: [], summary: {} };
+  const monthly = dashboardData?.monthlySavings;
+  const monthlySummary = monthly?.summary;
 
   const totalBalance = transactions.summary?.totalBalance || 0;
   const monthlyDeposits = transactions.summary?.monthlyDeposits || 0;
@@ -88,6 +90,10 @@ export default function MemberDashboard() {
     } finally {
       setPayingDueId(null);
     }
+  };
+
+  const handlePayMonthly = (period) => {
+    router.push(`/savings/my/dues?payPeriod=${period}`);
   };
 
   if (!mounted || checking) {
@@ -138,8 +144,40 @@ export default function MemberDashboard() {
         </div>
       )}
 
-      {/* ── Overdue Alert Banner ── */}
-      {hasOverdue && (
+      {/* ── Monthly Savings Reminder Banner ── */}
+      {monthlySummary?.unpaidCount > 0 && (
+        <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm" role="alert">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <Icon name="alert" className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-semibold text-amber-900">{tr('dashboard.monthlySavingsReminderTitle')}</p>
+                <p className="text-sm text-amber-700 mt-0.5">
+                  {tr('dashboard.monthlySavingsReminderDesc', { count: monthlySummary.unpaidCount, amount: formatMoney(monthlySummary.totalPaisa), date: formatDate(monthlySummary.deadline) })}
+                </p>
+                {monthlySummary.overdueCount > 0 && (
+                  <p className="text-sm text-amber-700 mt-1">
+                    {tr('dashboard.monthlySavingsLateFee', { count: monthlySummary.overdueCount, amount: formatMoney(monthlySummary.lateFeePaisa) })}
+                  </p>
+                )}
+              </div>
+            </div>
+            <Link
+              href="/savings/my/dues"
+              className="whitespace-nowrap shrink-0"
+            >
+              <Button variant="primary" size="sm">
+                {tr('dashboard.payNow')}
+              </Button>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* ── Overdue Alert Banner (for real dues only) ── */}
+      {hasOverdue && monthlySummary?.unpaidCount === 0 && (
         <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-5 shadow-sm" role="alert">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -283,56 +321,85 @@ export default function MemberDashboard() {
                 href="/savings/my/dues"
               />
             )}
-            <div className="rounded-2xl border border-brand-200 bg-white p-4 shadow-sm">
-              <table className="min-w-full divide-y divide-brand-200 text-sm">
-                <thead className="bg-brand-50/80">
-                  <tr>
-                    <th className="th">{tr('savings.period')}</th>
-                    <th className="th">{tr('savings.type')}</th>
-                    <th className="th">{tr('savings.amount')}</th>
-                    <th className="th">{tr('savings.status')}</th>
-                    <th className="th">{tr('members.actions')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-brand-200">
-                  {dues.items.slice(0, 5).map((due) => (
-                    <tr key={due._id} className="tr-hover">
-                      <td className="td text-brand-700">{due.period}</td>
-                      <td className="td capitalize text-brand-700">
-                        {tr(`savings.${due.savingsType}`) || due.savingsType}
-                      </td>
-                      <td className="td font-mono font-semibold text-brand-900">
-                        {formatMoney(due.totalDuePaisa || 0)}
-                      </td>
-                      <td className="td">
-                        <StatusBadge status={due.status} />
-                      </td>
-                      <td className="td">
-                        {due.status !== SAVINGS_DUE_STATUS.PAID && (
-                          <Button
-                            variant="primary"
-                            size="xs"
-                            loading={payingDueId === due._id}
-                            onClick={() => handlePayDue(due._id)}
-                          >
-                            {tr('dashboard.payNow')}
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {dues.items.length > 5 && (
-                <div className="mt-4 text-center">
-                  <Link href="/savings/my/dues">
-                    <Button variant="ghost" size="sm">
-                      {tr('dashboard.viewAll', { count: dues.items.length })}
-                    </Button>
-                  </Link>
+            {(() => {
+              // Build monthly rows from computed data
+              const monthlyRows = (monthly?.periods || []).map(period => ({
+                ...period,
+                savingsType: 'monthly',
+                __computed: true,
+                _id: `monthly-${period.period}`,
+                totalDuePaisa: period.totalPaisa,
+              }));
+
+              // Combine computed monthly rows with real dues (excluding unpaid monthly)
+              const realDues = dues.items.filter(d => d.savingsType !== 'monthly' || d.status === 'paid');
+              const allRows = [...monthlyRows, ...realDues].sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+
+              return (
+                <div className="rounded-2xl border border-brand-200 bg-white p-4 shadow-sm">
+                  <table className="min-w-full divide-y divide-brand-200 text-sm">
+                    <thead className="bg-brand-50/80">
+                      <tr>
+                        <th className="th">{tr('savings.period')}</th>
+                        <th className="th">{tr('savings.type')}</th>
+                        <th className="th">{tr('savings.amount')}</th>
+                        <th className="th">{tr('savings.status')}</th>
+                        <th className="th">{tr('members.actions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-brand-200">
+                      {allRows.slice(0, 5).map((due) => (
+                        <tr key={due._id} className="tr-hover">
+                          <td className="td text-brand-700">{due.period}</td>
+                          <td className="td capitalize text-brand-700">
+                            {due.__computed ? tr('savings.currentMonth') : ''} {tr(`savings.${due.savingsType}`) || due.savingsType}
+                          </td>
+                          <td className="td font-mono font-semibold text-brand-900">
+                            {formatMoney(due.totalDuePaisa || 0)}
+                          </td>
+                          <td className="td">
+                            <StatusBadge status={due.status} />
+                          </td>
+                          <td className="td">
+                            {due.__computed ? (
+                              due.status === 'due' || due.status === 'overdue' ? (
+                                <Button
+                                  variant="primary"
+                                  size="xs"
+                                  onClick={() => handlePayMonthly(due.period)}
+                                >
+                                  {tr('dashboard.payNow')}
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-amber-600">{tr('savings.pendingReview')}</span>
+                              )
+                            ) : due.status !== 'paid' && (
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                loading={payingDueId === due._id}
+                                onClick={() => handlePayDue(due._id)}
+                              >
+                                {tr('dashboard.payNow')}
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {allRows.length > 5 && (
+                    <div className="mt-4 text-center">
+                      <Link href="/savings/my/dues">
+                        <Button variant="ghost" size="sm">
+                          {tr('dashboard.viewAll', { count: allRows.length })}
+                        </Button>
+                      </Link>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
           </div>
         )}
       </section>
