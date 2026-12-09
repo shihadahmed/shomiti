@@ -1,13 +1,12 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import { uploadToCloudinary } from '../middleware/upload.js';
-import { isCloudinaryConfigured } from '../config/cloudinary.js';
+import { storeUploadedFile } from '../middleware/upload.js';
 
 /**
  * POST /api/upload
- * Upload a single file (image, PDF or office document) to Cloudinary.
- * Body: multipart/form-data with field 'file'
- * Returns: { success: true, data: { url, publicId, resourceType, format, width, height, bytes } }
+ * Upload a single file (image, PDF or office document). Cloudinary is used
+ * when configured; otherwise the file is stored on local disk and served from
+ * `/api/uploads/...` so development and self-hosted installs keep working.
  *
  * Multer parsing and MIME/size filtering live in `middleware/upload.js` so this
  * endpoint and the document routes share one configuration.
@@ -17,51 +16,34 @@ export const uploadFile = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('No file uploaded.', 'FILE_REQUIRED');
   }
 
-  // Check if Cloudinary is configured
-  if (!isCloudinaryConfigured) {
-    throw new ApiError(
-      503,
-      'UPLOAD_SERVICE_UNAVAILABLE',
-      'File upload service is not configured correctly. Please contact the administrator.',
-    );
-  }
-
   const { originalname, mimetype, buffer } = req.file;
 
   try {
-    const result = await uploadToCloudinary(buffer, {
+    const result = await storeUploadedFile(buffer, {
       originalName: originalname,
       mimeType: mimetype,
       folder: 'shopnonir/members',
+      subdir: 'members',
     });
 
     res.json({
       success: true,
       data: {
-        url: result.secure_url,
-        publicId: result.public_id,
-        resourceType: result.resource_type,
+        url: result.url,
+        publicId: result.publicId,
+        resourceType: result.resourceType,
         format: result.format,
         width: result.width,
         height: result.height,
         bytes: result.bytes,
+        mimeType: result.mimeType,
+        originalName: result.originalName,
+        storage: result.storage,
       },
     });
   } catch (error) {
-    console.error('[Upload] Cloudinary upload failed:', error);
-    const message = String(error?.message || '');
-    if (
-      error?.http_code === 401 ||
-      error?.http_code === 403 ||
-      /cloud_name|credentials|api[_ ]key|api[_ ]secret/i.test(message)
-    ) {
-      throw new ApiError(
-        503,
-        'UPLOAD_SERVICE_UNAVAILABLE',
-        'File storage is not configured correctly. Please contact the administrator.',
-      );
-    }
-    throw ApiError.internal('Failed to upload file to Cloudinary.', 'UPLOAD_FAILED');
+    console.error('[Upload] file storage failed:', error);
+    throw ApiError.internal('Failed to upload file.', 'UPLOAD_FAILED');
   }
 });
 
