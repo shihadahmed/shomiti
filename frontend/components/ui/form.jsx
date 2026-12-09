@@ -7,7 +7,7 @@ export const Textarea = forwardRef(function Textarea(
   { label, error, hint, id, className = '', rows = 3, ...props },
   ref,
 ) {
-  const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  const inputId = id || label?.toLowerCase().replace(new RegExp('\\s+', 'g'), '-');
   return (
     <div className="w-full">
       {label && <label htmlFor={inputId} className="label">{label}</label>}

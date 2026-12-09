@@ -143,7 +143,7 @@ Button.displayName = 'Button';
 
 export const Input = forwardRef(
   ({ label, error, hint, className = '', id, icon, trailingIcon, multiline, rows = 3, ...props }, ref) => {
-    const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const inputId = id || label?.toLowerCase().replace(new RegExp('\\s+', 'g'), '-');
     const isMultiline = multiline === true;
     return (
       <div className="w-full">
@@ -298,7 +298,7 @@ export const Select = forwardRef(function Select(
   { label, error, hint, id, children, options, className = '', ...props },
   ref,
 ) {
-  const selectId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  const selectId = id || label?.toLowerCase().replace(new RegExp('\\s+', 'g'), '-');
   return (
     <div className="w-full">
       {label && <label htmlFor={selectId} className="label">{label}</label>}
@@ -601,7 +601,7 @@ export function Avatar({ name, src, size = 'md', className = '' }) {
   };
   const initials = name
     ?.trim()
-    .split(/\s+/)
+    .split(new RegExp('\\s+'))
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() || '')
     .join('') || '?';
