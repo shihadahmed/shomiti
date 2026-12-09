@@ -14,6 +14,7 @@ import SavingsSettings from '../src/models/SavingsSettings.js';
 import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
+import { currentMonthlyPeriod, currentHalfYearlyPeriod } from '../src/services/savings.service.js';
 
 let mongoServer;
 let adminToken;
@@ -79,6 +80,8 @@ before(async () => {
     status: 'active',
     memberId: otherMember._id,
   });
+  otherMember.userId = otherUser._id;
+  await otherMember.save();
   otherToken = signAccessToken(otherUser);
 
   await SavingsAccount.create([
@@ -102,11 +105,12 @@ beforeEach(async () => {
 
 describe('member payments and receipts', () => {
   test('a member submits an offline slip payment and staff can verify it', async () => {
+    const period = currentMonthlyPeriod();
     const submit = await withAuth(
       request(app)
         .post('/api/savings/payments/offline')
         .field('savingsType', 'monthly')
-        .field('period', '2030-03')
+        .field('period', period)
         .field('amount', '10000')
         .field('method', 'bank_transfer')
         .attach('slip', Buffer.from('%PDF-1.4 test slip'), {
@@ -164,7 +168,7 @@ describe('member payments and receipts', () => {
     const generate = await withAuth(
       request(app)
         .post('/api/savings/dues/generate')
-        .send({ savingsType: 'monthly', period: '2030-04' }),
+        .send({ savingsType: 'half_yearly', period: currentHalfYearlyPeriod() }),
       adminToken,
     );
     assert.equal(generate.status, 201, JSON.stringify(generate.body));
@@ -176,7 +180,7 @@ describe('member payments and receipts', () => {
     const response = await withAuth(
       request(app)
         .post(`/api/savings/dues/${otherDue._id}/pay`)
-        .send({ amount: '10000', method: 'bkash' }),
+        .send({ amount: '50000', method: 'bkash' }),
       memberToken,
     );
 

@@ -18,6 +18,7 @@ import {
   generateDuesForPeriod,
   refreshOverdueDues,
 } from '../src/services/savings.service.js';
+import { monthlyDueDate, syncMonthlyDue } from '../src/services/monthly-savings.service.js';
 import { hashPassword } from '../src/utils/password.js';
 
 let mongoServer;
@@ -122,8 +123,14 @@ describe('savings settings', () => {
     assert.equal(due.lateFeePercent, 5);
   });
 
+  test('monthlyDueDate creates due date with custom due day', async () => {
+    const dueDate = monthlyDueDate('2030-04', 25);
+    assert.equal(dueDate.toISOString(), '2030-04-25T17:59:59.999Z');
+    assert.equal(dueDate.getDate(), 25);
+  });
+
   test('only future dues use the new late fee percentage', async () => {
-    const member = await Member.create(baseMember());
+    const member = await Member.create(baseMember({ joinDate: new Date('2019-01-01T00:00:00.000Z') }));
 
     const legacy = await SavingsDue.create({
       dueNo: `DUE-LEGACY-${Date.now()}`,
@@ -141,9 +148,7 @@ describe('savings settings', () => {
 
     await updateSavingsSettings({ lateFeePercent: 10 }, admin, null);
 
-    const fresh = await ensureSavingsDue(member._id, 'monthly', '2020-02', admin, null, {
-      notify: false,
-    });
+    const fresh = await syncMonthlyDue(member._id, '2020-02', admin, null);
 
     assert.equal(fresh.lateFeePercent, 10);
     assert.equal(fresh.lateFeePaisa, 100000);
@@ -164,17 +169,17 @@ describe('due generation', () => {
     const activeB = await Member.create(baseMember());
     await Member.create(baseMember({ status: 'inactive' }));
 
-    const first = await generateDuesForPeriod('monthly', '2030-02', admin, null, {
+    const first = await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, {
       notify: false,
     });
-    const second = await generateDuesForPeriod('monthly', '2030-02', admin, null, {
+    const second = await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, {
       notify: false,
     });
 
     assert.equal(first.length, 2);
     assert.equal(second.length, 2);
-    assert.equal(await SavingsDue.countDocuments({ period: '2030-02' }), 2);
-    const members = await SavingsDue.find({ period: '2030-02' }).distinct('member');
+    assert.equal(await SavingsDue.countDocuments({ period: '2030-H1' }), 2);
+    const members = await SavingsDue.find({ period: '2030-H1' }).distinct('member');
     assert.deepEqual(
       members.map(String).sort(),
       [String(activeA._id), String(activeB._id)].sort(),
@@ -194,14 +199,14 @@ describe('due generation', () => {
       memberId: member._id,
     });
 
-    await generateDuesForPeriod('monthly', '2030-03', admin, null, { notify: true });
+    await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, { notify: true });
 
     const notification = await Notification.findOne({
       type: 'due_generated',
       user: { $exists: true },
     }).lean();
     assert.ok(notification, 'expected a due_generated notification');
-    assert.match(notification.message, /2030-03/);
+    assert.match(notification.message, /2030-H1/);
   });
 
   test('notifies when a due becomes overdue with the late fee', async () => {
@@ -220,13 +225,13 @@ describe('due generation', () => {
     await SavingsDue.create({
       dueNo: `DUE-OVERDUE-${Date.now()}`,
       member: member._id,
-      savingsType: 'monthly',
-      period: '2020-03',
-      principalPaisa: 1000000,
+      savingsType: 'half_yearly',
+      period: '2020-H1',
+      principalPaisa: 5000000,
       lateFeePaisa: 0,
-      totalDuePaisa: 1000000,
+      totalDuePaisa: 5000000,
       lateFeePercent: 5,
-      dueDate: new Date('2020-03-20T23:59:59.999Z'),
+      dueDate: new Date('2020-07-01T00:00:00.000Z'),
       status: 'due',
       createdBy: admin._id,
     });
@@ -238,6 +243,6 @@ describe('due generation', () => {
       user: linked._id,
     }).lean();
     assert.ok(notification, 'expected an overdue notification');
-    assert.match(notification.message, /50,000|50000|late fee/i);
+    assert.match(notification.message, /250,000|250000|late fee/i);
   });
 });

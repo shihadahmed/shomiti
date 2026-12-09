@@ -32,6 +32,7 @@ import {
 } from './savings-settings.service.js';
 import { notifyMemberUser } from './notification.service.js';
 import { storePaymentSlip, PRIVATE_UPLOAD_ROOT } from '../middleware/upload.js';
+import { syncMonthlyDue } from './monthly-savings.service.js';
 
 const DHAKA_TZ = 'Asia/Dhaka';
 
@@ -43,32 +44,158 @@ function assertObjectId(id, label) {
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Bangladesh has observed UTC+6 without DST since 2009. */
+const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
+
 /** Get current time in Asia/Dhaka */
 export function nowInDhaka() {
   return new Date(new Date().toLocaleString('en-US', { timeZone: DHAKA_TZ }));
 }
 
-/** Calculate due date for a savings type and period */
-function calculateDueDate(savingsType, period, referenceDate = nowInDhaka(), rules = BUSINESS_RULES) {
-  const date = new Date(referenceDate);
+/** Dhaka wall-clock year/month/day of an instant. */
+function dhakaDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DHAKA_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (type) => Number(parts.find((part) => part.type === type)?.value);
+  return { year: get('year'), month: get('month'), day: get('day') };
+}
+
+/** Exact UTC instant of 23:59:59.999 on a Dhaka calendar date (month 1-12). */
+function dhakaEndOfDay(year, month, day) {
+  return new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999) - DHAKA_OFFSET_MS);
+}
+
+/**
+ * In-memory automation state. `cooldowns` rate-limits lazy evaluation per
+ * process, the lock maps de-duplicate concurrent work so several page loads
+ * arriving together share a single generation/refresh pass.
+ */
+const cooldowns = {
+  monthly: 0,
+  halfYearly: 0,
+  overdue: 0,
+};
+const cooldownLocks = {
+  monthly: null,
+  halfYearly: null,
+  overdue: null,
+};
+const generationLocks = new Map();
+let overdueLock = null;
+const COOLDOWN_MS = Number(process.env.SAVINGS_AUTOMATION_COOLDOWN_MS ?? 5 * 60 * 1000);
+
+/** Get current monthly period in YYYY-MM format (Asia/Dhaka). */
+export function currentMonthlyPeriod(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DHAKA_TZ,
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(date);
+  const get = (type) => parts.find((part) => part.type === type)?.value;
+  const year = Number(get('year'));
+  const month = Number(get('month'));
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/** Get current half-yearly period in YYYY-H1 or YYYY-H2 format (Asia/Dhaka). */
+export function currentHalfYearlyPeriod(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DHAKA_TZ,
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(date);
+  const get = (type) => parts.find((part) => part.type === type)?.value;
+  const year = Number(get('year'));
+  const month = Number(get('month'));
+  return `${year}-${month <= 6 ? 'H1' : 'H2'}`;
+}
+
+/**
+ * Run `task` at most once per cooldown window, sharing the in-flight promise
+ * with any concurrent caller so only one pass touches the database.
+ * Returns `null` when the cooldown is still active.
+ */
+async function runWithCooldown(kind, task) {
+  if (cooldownLocks[kind]) return cooldownLocks[kind];
+  if (Date.now() - cooldowns[kind] < COOLDOWN_MS) return null;
+
+  cooldowns[kind] = Date.now();
+  cooldownLocks[kind] = Promise.resolve()
+    .then(task)
+    .finally(() => {
+      cooldownLocks[kind] = null;
+    });
+
+  return cooldownLocks[kind];
+}
+
+/**
+ * Lazy guarantee that the current half-yearly dues exist for every active member.
+ * Monthly dues are computed from join date and paid months, not generated in advance.
+ * Called from member/staff savings and dashboard endpoints.
+ * Failures are logged and swallowed: a broken automation pass must never take
+ * down the page that triggered it.
+ *
+ * @returns {Promise<{monthly: number, halfYearly: number}>} created due counts
+ */
+export async function ensureCurrentPeriodDues(actor, req, { notify = true } = {}) {
+  const results = { monthly: 0, halfYearly: 0 };
+
+  try {
+    const outcome = await runWithCooldown('halfYearly', () =>
+      ensureDuesForPeriod(SAVINGS_TYPES.HALF_YEARLY, currentHalfYearlyPeriod(), actor, req, { notify }));
+    if (outcome) results.halfYearly = outcome.createdCount;
+  } catch (error) {
+    console.error(`[savings-automation] halfYearly due generation failed: ${error.message}`);
+  }
+
+  return results;
+}
+
+/**
+ * Serialized overdue refresh: marks unpaid past-due records as overdue, applies
+ * the configured late fee and sends one in-app notification per due.
+ * Always runs (no cooldown) so the HTTP cron endpoint can force a pass.
+ */
+export async function refreshOverdueDuesNow({ notify = true } = {}) {
+  if (!overdueLock) {
+    overdueLock = refreshOverdueDues(new Date(), { notify })
+      .finally(() => {
+        overdueLock = null;
+      });
+  }
+  return overdueLock;
+}
+
+/**
+ * Cooldown-gated overdue refresh for lazy evaluation on page loads.
+ * Returns the number of dues moved to overdue (0 when the cooldown is active).
+ */
+export async function refreshOverdueDuesIfNeeded({ notify = true } = {}) {
+  const count = await runWithCooldown('overdue', () => refreshOverdueDuesNow({ notify }));
+  return count ?? 0;
+}
+
+/** Calculate due date for a savings type and period (23:59:59.999 Asia/Dhaka) */
+function calculateDueDate(savingsType, period, referenceDate = new Date(), rules = BUSINESS_RULES) {
   if (savingsType === SAVINGS_TYPES.MONTHLY) {
     // period format: "YYYY-MM"
     const [year, month] = period.split('-').map(Number);
-    date.setFullYear(year, month - 1, rules.monthlyDueDay ?? BUSINESS_RULES.MONTHLY_DUE_DAY);
-    date.setHours(23, 59, 59, 999);
-    return date;
+    return dhakaEndOfDay(year, month, rules.monthlyDueDay ?? BUSINESS_RULES.MONTHLY_DUE_DAY);
   }
   if (savingsType === SAVINGS_TYPES.HALF_YEARLY) {
-    // period format: "YYYY-H1" or "YYYY-H2"
+    // period format: "YYYY-H1" (Jan 1 - Jun 30) or "YYYY-H2" (Jul 1 - Dec 31)
     const [year, half] = period.split('-');
     const cycle = BUSINESS_RULES.HALF_YEARLY_CYCLES[half === 'H1' ? 0 : 1];
-    date.setFullYear(Number(year), cycle.month - 1, cycle.day);
-    date.setHours(23, 59, 59, 999);
-    return date;
+    return dhakaEndOfDay(Number(year), cycle.month, cycle.day);
   }
-  // ONE_TIME: due immediately
-  date.setHours(23, 59, 59, 999);
-  return date;
+  // ONE_TIME: due at the end of today in Dhaka
+  const { year, month, day } = dhakaDateParts(referenceDate);
+  return dhakaEndOfDay(year, month, day);
 }
 
 /** Calculate late fee from the configured percentage. */
@@ -85,7 +212,7 @@ function savingsTypeLabel(savingsType) {
  * Called before due listings, payment attempts and dashboard aggregation so
  * the rule stays correct even when no background job has run.
  */
-export async function refreshOverdueDues(referenceDate = nowInDhaka(), { rules, notify = true } = {}) {
+export async function refreshOverdueDues(referenceDate = new Date(), { rules, notify = true } = {}) {
   const effectiveRules = rules || settingsRules(await getSavingsSettings());
   const overdue = await SavingsDue.find({
     status: SAVINGS_DUE_STATUS.DUE,
@@ -171,8 +298,8 @@ export async function ensureSavingsDue(
     throw ApiError.badRequest('Invalid savings type for fixed dues.', 'INVALID_SAVINGS_TYPE');
   }
 
-  const dueDate = calculateDueDate(savingsType, period, nowInDhaka(), effectiveRules);
-  const isPastDue = nowInDhaka() > dueDate;
+  const dueDate = calculateDueDate(savingsType, period, new Date(), effectiveRules);
+  const isPastDue = new Date() > dueDate;
   const lateFeePaisa = isPastDue
     ? calculateLateFee(principalPaisa, effectiveRules.lateFeePercent)
     : 0;
@@ -181,7 +308,7 @@ export async function ensureSavingsDue(
   const existing = await SavingsDue.findOne({ member: memberId, savingsType, period }).session(session || null);
   if (existing) {
     // Update late fee only for dues that are transitioning to overdue.
-    if (existing.status === SAVINGS_DUE_STATUS.DUE && nowInDhaka() > existing.dueDate) {
+    if (existing.status === SAVINGS_DUE_STATUS.DUE && new Date() > existing.dueDate) {
       const lateFeePercent = existing.lateFeePercent ?? effectiveRules.lateFeePercent;
       existing.lateFeePercent = lateFeePercent;
       existing.lateFeePaisa = calculateLateFee(existing.principalPaisa, lateFeePercent);
@@ -233,8 +360,14 @@ export async function ensureSavingsDue(
   return due;
 }
 
-/** Create SavingsDue for all active members for a given period (batch job) */
-export async function generateDuesForPeriod(
+/**
+ * Ensure SavingsDue records for every active member for one period.
+ * Atomic per member thanks to the unique (member, savingsType, period) index;
+ * a per-period in-memory lock makes concurrent callers share one pass.
+ *
+ * @returns {Promise<{dues: Array, createdCount: number}>}
+ */
+export async function ensureDuesForPeriod(
   savingsType,
   period,
   actor,
@@ -242,34 +375,62 @@ export async function generateDuesForPeriod(
   { notify = true } = {},
 ) {
   assertValidPeriod(savingsType, period);
-  const rules = settingsRules(await getSavingsSettings());
-  const session = await mongoose.startSession();
-  let created = [];
-  try {
-    const dues = await session.withTransaction(async () => {
-      const members = await Member.find({ status: MEMBER_STATUS.ACTIVE }).session(session);
-      const result = [];
-      created = [];
-      for (const member of members) {
-        const due = await ensureSavingsDue(member._id, savingsType, period, actor, req, {
-          session,
-          notify: false,
-          rules,
-        });
-        result.push(due);
-        if (due.$locals.wasCreated) created.push(due);
-      }
-      return result;
-    });
-
-    if (notify && created.length) {
-      await Promise.allSettled(created.map((due) => notifyDueGenerated(due, actor, req)));
-    }
-
-    return dues;
-  } finally {
-    await session.endSession();
+  if (savingsType === SAVINGS_TYPES.MONTHLY) {
+    throw ApiError.badRequest(
+      'Monthly savings are computed from paid months and are created when a payment starts.',
+      'MONTHLY_DUES_COMPUTED',
+    );
   }
+  const lockKey = `${savingsType}:${period}`;
+  if (generationLocks.has(lockKey)) return generationLocks.get(lockKey);
+
+  const run = (async () => {
+    const rules = settingsRules(await getSavingsSettings());
+    const session = await mongoose.startSession();
+    let created = [];
+    try {
+      const dues = await session.withTransaction(async () => {
+        const members = await Member.find({ status: MEMBER_STATUS.ACTIVE }).session(session);
+        const result = [];
+        created = [];
+        for (const member of members) {
+          const due = await ensureSavingsDue(member._id, savingsType, period, actor, req, {
+            session,
+            notify: false,
+            rules,
+          });
+          result.push(due);
+          if (due.$locals.wasCreated) created.push(due);
+        }
+        return result;
+      });
+
+      if (notify && created.length) {
+        await Promise.allSettled(created.map((due) => notifyDueGenerated(due, actor, req)));
+      }
+
+      return { dues, createdCount: created.length };
+    } finally {
+      await session.endSession();
+    }
+  })().finally(() => {
+    generationLocks.delete(lockKey);
+  });
+
+  generationLocks.set(lockKey, run);
+  return run;
+}
+
+/** Backwards-compatible batch helper: returns the period's dues. */
+export async function generateDuesForPeriod(
+  savingsType,
+  period,
+  actor,
+  req,
+  options = {},
+) {
+  const { dues } = await ensureDuesForPeriod(savingsType, period, actor, req, options);
+  return dues;
 }
 
 /** Pay a SavingsDue - MUST pay full amount (principal + late fee) */
@@ -298,7 +459,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
 
   // Recalculate the late fee if the due date has already passed, keeping the
   // percentage that was captured when the due was generated.
-  if (due.status === SAVINGS_DUE_STATUS.DUE && nowInDhaka() > due.dueDate) {
+  if (due.status === SAVINGS_DUE_STATUS.DUE && new Date() > due.dueDate) {
     let lateFeePercent = due.lateFeePercent;
     if (lateFeePercent === undefined || lateFeePercent === null) {
       lateFeePercent = settingsRules(await getSavingsSettings()).lateFeePercent;
@@ -708,6 +869,7 @@ export async function listMemberPayments(memberId, query = {}) {
  * Offline payment submission (cash/bank transfer). Creates the due on demand
  * when a member pays ahead of the cron-generated batch, then delegates to the
  * normal payment pipeline so ledger, audit and notification rules stay unified.
+ * For monthly savings, creates the due at payment time with live pricing.
  */
 export async function createOfflinePayment(payload, actor, req, { idempotencyKey } = {}) {
   let memberId = payload.memberId;
@@ -723,15 +885,20 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
     if (!memberId) {
       throw ApiError.badRequest('Please choose a member for this payment.', 'MEMBER_REQUIRED');
     }
-    const due = await ensureSavingsDue(
-      memberId,
-      payload.savingsType,
-      payload.period,
-      actor,
-      req,
-      { notify: false },
-    );
-    dueId = due._id;
+    if (payload.savingsType === SAVINGS_TYPES.MONTHLY) {
+      const due = await syncMonthlyDue(memberId, payload.period, actor, req);
+      dueId = due._id;
+    } else {
+      const due = await ensureSavingsDue(
+        memberId,
+        payload.savingsType,
+        payload.period,
+        actor,
+        req,
+        { notify: false },
+      );
+      dueId = due._id;
+    }
   }
 
   return paySavingsDue(
@@ -741,6 +908,124 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
     req,
     { idempotencyKey },
   );
+}
+
+/**
+ * Manual savings entry for any member (staff with savings.manual_entry_all permission).
+ * Creates or finds the due, then processes payment through the standard pipeline.
+ * Enforces: no duplicate paid/pending dues, audit logging with performedBy/targetMember.
+ */
+export async function createManualSavingsEntry(payload, actor, req, { idempotencyKey } = {}) {
+  const { memberId, savingsType, period, amount, method, paidAt, providerRef, senderNumber, bankName, note, isCustomAmount } = payload;
+
+  // Validate member exists and is active
+  const member = await Member.findById(memberId);
+  if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+  if (member.status !== MEMBER_STATUS.ACTIVE) {
+    throw ApiError.conflict('Only active members can have savings entries.', 'MEMBER_NOT_ACTIVE');
+  }
+
+  // Check for existing due for this member/type/period
+  let due = await SavingsDue.findOne({ member: memberId, savingsType, period });
+
+  if (due) {
+    // Block if already paid
+    if (due.status === SAVINGS_DUE_STATUS.PAID) {
+      throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
+    }
+    // Block if there's a pending payment
+    if (due.status === SAVINGS_DUE_STATUS.DUE || due.status === SAVINGS_DUE_STATUS.OVERDUE) {
+      const existingPayment = await Payment.findOne({ savingsDue: due._id, status: PAYMENT_STATUS.PENDING });
+      if (existingPayment) {
+        throw ApiError.conflict('A pending manual entry already exists for this due.', 'DUPLICATE_PENDING_ENTRY');
+      }
+    }
+  }
+
+  // If no due exists, create one
+  if (!due) {
+    const rules = settingsRules(await getSavingsSettings());
+    const principalPaisa = isCustomAmount ? toPaisa(amount) : getPrincipalForType(savingsType, rules);
+
+    // For custom amount (one-time), use the provided amount as principal
+    // For fixed types (monthly/half-yearly), use configured principal
+    const effectivePrincipalPaisa = (savingsType === SAVINGS_TYPES.ONE_TIME || isCustomAmount)
+      ? toPaisa(amount)
+      : principalPaisa;
+
+    const dueDate = calculateDueDate(savingsType, period, paidAt ? new Date(paidAt) : new Date(), rules);
+    const isPastDue = new Date() > dueDate;
+    const lateFeePercent = rules.lateFeePercent;
+    const lateFeePaisa = isPastDue ? calculateLateFee(effectivePrincipalPaisa, lateFeePercent) : 0;
+    const totalDuePaisa = effectivePrincipalPaisa + lateFeePaisa;
+
+    const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
+
+    [due] = await SavingsDue.create([{
+      dueNo,
+      member: memberId,
+      savingsType,
+      period,
+      principalPaisa: effectivePrincipalPaisa,
+      lateFeePaisa,
+      lateFeePercent,
+      totalDuePaisa,
+      dueDate,
+      status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+      createdBy: actor._id,
+    }]);
+
+    await writeAudit({
+      actor: actor._id,
+      action: 'savings_due.created',
+      entityType: 'SavingsDue',
+      entityId: due._id,
+      after: due,
+      req,
+    });
+  }
+
+  // Process payment through standard pipeline
+  // For manual entry, we use the total due amount (principal + late fee)
+  const paymentAmount = due.totalDuePaisa;
+
+  const result = await paySavingsDue(
+    due._id,
+    {
+      amount: paymentAmount / 100, // convert to taka for paySavingsDue which uses toPaisa
+      method,
+      paidAt: paidAt ? new Date(paidAt).toISOString() : undefined,
+      providerRef,
+      senderNumber,
+      bankName,
+      note: note || 'Manual savings entry',
+    },
+    actor,
+    req,
+    { idempotencyKey },
+  );
+
+  // Enhance audit log with manual entry specifics
+  if (result.payment) {
+    await writeAudit({
+      actor: actor._id,
+      action: 'savings.manual_entry_created',
+      entityType: 'Payment',
+      entityId: result.payment._id,
+      before: null,
+      after: {
+        ...result.payment.toObject(),
+        performedBy: actor._id,
+        targetMember: memberId,
+        amountPaisa: paymentAmount,
+        method,
+        manualEntry: true,
+      },
+      req,
+    });
+  }
+
+  return { ...result, due };
 }
 
 /** Resolve the stored slip for an authenticated viewer (local file or remote URL). */
@@ -776,7 +1061,8 @@ export async function getPaymentSlipFile(id, actor) {
 }
 
 export async function listDues(query = {}) {
-  await refreshOverdueDues();
+  // Cooldown-gated safety net; controllers normally run the lazy pass first.
+  await refreshOverdueDuesIfNeeded();
   const { page, limit, skip } = getPagination(query);
   const filter = {};
 
@@ -789,7 +1075,12 @@ export async function listDues(query = {}) {
   if (query.period) filter.period = query.period;
   if (query.overdue === 'true') {
     filter.status = { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] };
-    filter.dueDate = { $lt: nowInDhaka() };
+    filter.dueDate = { $lt: new Date() };
+  }
+  if (query.excludeUnpaidMonthly === 'true') {
+    filter.$nor = [
+      { savingsType: 'monthly', status: { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] } },
+    ];
   }
   if (query.search?.trim()) {
     filter.dueNo = new RegExp(escapeRegex(query.search.trim()), 'i');
@@ -1111,7 +1402,13 @@ export function formatMoney(paisa) {
 export default {
   ensureSavingsDue,
   refreshOverdueDues,
+  refreshOverdueDuesNow,
+  refreshOverdueDuesIfNeeded,
   generateDuesForPeriod,
+  ensureDuesForPeriod,
+  ensureCurrentPeriodDues,
+  currentMonthlyPeriod,
+  currentHalfYearlyPeriod,
   paySavingsDue,
   verifyPayment,
   listPaymentSlips,

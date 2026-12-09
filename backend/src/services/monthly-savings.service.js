@@ -316,6 +316,25 @@ export async function payMonthlySaving(period, payload, actor, req, { idempotenc
   return paySavingsDue(due._id, { ...payload, amount: amountTaka }, actor, req, { idempotencyKey });
 }
 
+/**
+ * Removes obsolete unpaid monthly SavingsDue rows that have no pending payments.
+ * Keeps paid, cancelled, and rows with pending payments.
+ */
+export async function removeObsoleteMonthlyDues() {
+  const pendingDueIds = await Payment.find({
+    status: 'pending',
+    savingsDue: { $ne: null },
+  }).distinct('savingsDue');
+
+  const result = await SavingsDue.deleteMany({
+    savingsType: 'monthly',
+    status: { $in: ['due', 'overdue'] },
+    _id: { $nin: pendingDueIds },
+  });
+
+  return { removedCount: result.deletedCount };
+}
+
 export default {
   periodOf,
   dayOfMonth,
@@ -326,4 +345,5 @@ export default {
   getMonthlySavingsState,
   syncMonthlyDue,
   payMonthlySaving,
+  removeObsoleteMonthlyDues,
 };

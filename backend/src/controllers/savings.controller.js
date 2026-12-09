@@ -4,7 +4,7 @@ import ApiError from '../utils/ApiError.js';
 import { PAYMENT_STATUS, ROLES } from '../config/constants.js';
 import * as savingsService from '../services/savings.service.js';
 import * as schemeService from '../services/scheme.service.js';
-import { payMonthlySaving as payMonthlySavingService } from '../services/monthly-savings.service.js';
+import { payMonthlySaving as payMonthlySavingService, removeObsoleteMonthlyDues, getMonthlySavingsState } from '../services/monthly-savings.service.js';
 import {
   buildPaymentReceiptPdf,
   buildMemberStatementPdf,
@@ -14,6 +14,8 @@ export const listDues = asyncHandler(async (req, res) => {
   // Ensure current period dues exist and refresh overdue status for admin view
   await savingsService.ensureCurrentPeriodDues(req.user, req);
   await savingsService.refreshOverdueDuesIfNeeded();
+  // Clean up obsolete unpaid monthly dues (no pending payments)
+  await removeObsoleteMonthlyDues();
   const result = await savingsService.listDues(req.query);
   res.json({ success: true, data: result });
 });
@@ -22,7 +24,7 @@ export const myDues = asyncHandler(async (req, res) => {
   if (!req.user.memberId) {
     return res.json({
       success: true,
-      data: { items: [], meta: { total: 0, page: 1, limit: 20, pages: 0 } },
+      data: { items: [], meta: { total: 0, page: 1, limit: 20, pages: 0 }, monthly: null },
     });
   }
   // Ensure current period dues exist and refresh overdue status
@@ -31,8 +33,10 @@ export const myDues = asyncHandler(async (req, res) => {
   const result = await savingsService.listDues({
     ...req.query,
     memberId: String(req.user.memberId),
+    excludeUnpaidMonthly: 'true',
   });
-  return res.json({ success: true, data: result });
+  const monthly = await getMonthlySavingsState(String(req.user.memberId));
+  return res.json({ success: true, data: { ...result, monthly } });
 });
 
 export const getDue = asyncHandler(async (req, res) => {
