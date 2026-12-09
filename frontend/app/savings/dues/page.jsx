@@ -4,9 +4,10 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost } from '@/lib/useApi';
+import { useApi, apiPost, apiUpload } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
+import PaymentSlipField, { validateSlipFile } from '@/components/payments/PaymentSlipField';
 import { toast } from 'react-toastify';
 import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, formatMoney, formatDate, StatusBadge, Pagination, SearchInput, FilterBar, Modal } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
@@ -42,6 +43,7 @@ export default function DuesPage() {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payingDue, setPayingDue] = useState(null);
   const [payForm, setPayForm] = useState({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+  const [slipFile, setSlipFile] = useState(null);
   const [payErrors, setPayErrors] = useState({});
   const [paySubmitting, setPaySubmitting] = useState(false);
 
@@ -87,6 +89,7 @@ export default function DuesPage() {
   const openPay = (due) => {
     setPayingDue(due);
     setPayForm({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+    setSlipFile(null);
     setPayErrors({});
     setShowPayModal(true);
   };
@@ -95,6 +98,7 @@ export default function DuesPage() {
     setShowPayModal(false);
     setPayingDue(null);
     setPayForm({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+    setSlipFile(null);
     setPayErrors({});
   };
 
@@ -104,24 +108,29 @@ export default function DuesPage() {
 
     if (!payingDue) return;
 
-    const required = payingDue.totalDue;
-    setPayErrors({ amount: tr('savings.fullPaymentRequired', { amount: formatMoney(required) }) });
+    const required = payingDue.totalDuePaisa;
+    const requiresSlip = ['cash', 'bank_transfer'].includes(payForm.method);
+    const slipError = validateSlipFile(slipFile, tr, { required: requiresSlip });
+    if (slipError) {
+      setPayErrors({ slip: slipError });
+      return;
+    }
 
     setPaySubmitting(true);
     try {
       const idempotencyKey = `pay-${payingDue._id}-${Date.now()}`;
-      await apiPost(
-        `/savings/dues/${payingDue._id}/pay`,
-        {
-          amount: required,
-          method: payForm.method,
-          providerRef: payForm.providerRef,
-          senderNumber: payForm.senderNumber,
-          bankName: payForm.bankName,
-          note: payForm.note,
-        },
-        { headers: { 'idempotency-key': idempotencyKey } }
-      );
+      const body = new FormData();
+      body.append('amount', String(required / 100));
+      body.append('method', payForm.method);
+      if (payForm.providerRef) body.append('providerRef', payForm.providerRef);
+      if (payForm.senderNumber) body.append('senderNumber', payForm.senderNumber);
+      if (payForm.bankName) body.append('bankName', payForm.bankName);
+      if (payForm.note) body.append('note', payForm.note);
+      if (slipFile) body.append('slip', slipFile);
+
+      await apiUpload(`/savings/dues/${payingDue._id}/pay`, body, {
+        headers: { 'idempotency-key': idempotencyKey },
+      });
       toast.success(tr('toast.created'));
       closePayModal();
       reload();
@@ -313,6 +322,8 @@ export default function DuesPage() {
         form={payForm}
         errors={payErrors}
         onChange={setPayForm}
+        slipFile={slipFile}
+        onSlipChange={setSlipFile}
         submitting={paySubmitting}
         onSubmit={handlePay}
       />
@@ -343,16 +354,15 @@ function StatCard({ label, value, icon, tone = 'brand' }) {
   );
 }
 
-function PayModal({ open, onClose, due, form, errors, onChange, submitting, onSubmit }) {
+function PayModal({ open, onClose, due, form, errors, onChange, slipFile, onSlipChange, submitting, onSubmit }) {
   const { tr } = useLang();
-  const { formatMoney } = require('@/lib/i18n');
 
   if (!open || !due) return null;
 
   const required = due.totalDue || 0;
 
   return (
-    <Modal isOpen={open} onClose={onClose} title={tr('savings.verifyTitle')} size="md">
+    <Modal isOpen={open} onClose={onClose} title={tr('savings.payTitle')} size="md">
       <form onSubmit={onSubmit} className="space-y-4">
         {errors.submit && (
           <div className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{errors.submit}</div>
@@ -431,12 +441,19 @@ function PayModal({ open, onClose, due, form, errors, onChange, submitting, onSu
               onChange={(e) => onChange({ ...form, note: e.target.value })}
               className="sm:col-span-2"
             />
+            <div className="sm:col-span-2">
+              <PaymentSlipField
+                file={slipFile}
+                onChange={onSlipChange}
+                error={errors.slip}
+              />
+            </div>
           </div>
         </FormSection>
 
         <FormActions>
           <Button type="button" variant="secondary" onClick={onClose}>{tr('common.cancel')}</Button>
-          <Button type="submit" variant="primary" loading={paySubmitting} loadingLabel={tr('common.saving')}>
+          <Button type="submit" variant="primary" loading={submitting} loadingLabel={tr('common.saving')}>
             {tr('savings.pay')}
           </Button>
         </FormActions>

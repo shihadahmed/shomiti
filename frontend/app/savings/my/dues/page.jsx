@@ -4,10 +4,11 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost } from '@/lib/useApi';
+import { useApi, apiUpload } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import { toast } from 'react-toastify';
+import PaymentSlipField, { validateSlipFile } from '@/components/payments/PaymentSlipField';
 import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, formatMoney, formatDate, StatusBadge, Pagination, SearchInput, FilterBar, Modal } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
 
@@ -42,6 +43,7 @@ export default function MyDuesPage() {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payingDue, setPayingDue] = useState(null);
   const [payForm, setPayForm] = useState({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+  const [slipFile, setSlipFile] = useState(null);
   const [payErrors, setPayErrors] = useState({});
   const [paySubmitting, setPaySubmitting] = useState(false);
 
@@ -87,6 +89,7 @@ export default function MyDuesPage() {
   const openPay = (due) => {
     setPayingDue(due);
     setPayForm({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+    setSlipFile(null);
     setPayErrors({});
     setShowPayModal(true);
   };
@@ -95,6 +98,7 @@ export default function MyDuesPage() {
     setShowPayModal(false);
     setPayingDue(null);
     setPayForm({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
+    setSlipFile(null);
     setPayErrors({});
   };
 
@@ -105,31 +109,32 @@ export default function MyDuesPage() {
     if (!payingDue) return;
 
     const required = payingDue.totalDuePaisa;
-    const paid = Number(payForm.amount);
-    if (!Number.isFinite(paid) || paid <= 0) {
-      setPayErrors({ amount: tr('savings.amountRequired') });
-      return;
-    }
-    if (paid !== required) {
-      setPayErrors({ amount: tr('savings.fullPaymentRequired', { amount: formatMoney(required) }) });
-      return;
-    }
     if (!payForm.method) {
       setPayErrors({ method: tr('savings.methodRequired') });
+      return;
+    }
+    const requiresSlip = ['cash', 'bank_transfer'].includes(payForm.method);
+    const slipError = validateSlipFile(slipFile, tr, { required: requiresSlip });
+    if (slipError) {
+      setPayErrors({ slip: slipError });
       return;
     }
 
     setPaySubmitting(true);
     try {
       const idempotencyKey = `pay-${payingDue._id}-${Date.now()}`;
-      await apiPost(`/savings/dues/${payingDue._id}/pay`, {
-        method: payForm.method,
-        amount: paid / 100,
-        providerRef: payForm.providerRef || undefined,
-        senderNumber: payForm.senderNumber || undefined,
-        bankName: payForm.bankName || undefined,
-        note: payForm.note || undefined,
-      }, { headers: { 'idempotency-key': idempotencyKey } });
+      const body = new FormData();
+      body.append('method', payForm.method);
+      body.append('amount', String(required / 100));
+      if (payForm.providerRef) body.append('providerRef', payForm.providerRef);
+      if (payForm.senderNumber) body.append('senderNumber', payForm.senderNumber);
+      if (payForm.bankName) body.append('bankName', payForm.bankName);
+      if (payForm.note) body.append('note', payForm.note);
+      if (slipFile) body.append('slip', slipFile);
+
+      await apiUpload(`/savings/dues/${payingDue._id}/pay`, body, {
+        headers: { 'idempotency-key': idempotencyKey },
+      });
 
       toast.success(tr('savings.paymentSubmitted'));
       closePayModal();
@@ -138,7 +143,7 @@ export default function MyDuesPage() {
       const message = requestError?.details?.requiredAmount
         ? tr('savings.fullPaymentRequired', { amount: formatMoney(requestError.details.requiredAmount) })
         : requestError?.message || tr('error.generic');
-      setPayErrors({ amount: message });
+      setPayErrors({ submit: message });
     } finally {
       setPaySubmitting(false);
     }
@@ -183,13 +188,26 @@ export default function MyDuesPage() {
             </div>
           </div>
 
-          <FilterBar
-            filters={[
-              { key: 'savingsType', label: tr('savings.type'), options: SAVINGS_TYPES, value: typeFilter, onChange: (v) => { setTypeFilter(v); setPage(1); } },
-              { key: 'status', label: tr('savings.status'), options: DUE_STATUSES, value: statusFilter, onChange: (v) => { setStatusFilter(v); setPage(1); } },
-              { key: 'period', label: tr('savings.period'), placeholder: 'YYYY-MM', value: periodFilter, onChange: (v) => { setPeriodFilter(v); setPage(1); } },
-            ]}
-          />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Select
+              label={tr('savings.type')}
+              value={typeFilter}
+              onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }}
+              options={SAVINGS_TYPES}
+            />
+            <Select
+              label={tr('savings.status')}
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+              options={DUE_STATUSES}
+            />
+            <Input
+              label={tr('savings.period')}
+              placeholder="YYYY-MM"
+              value={periodFilter}
+              onChange={(e) => { setPeriodFilter(e.target.value); setPage(1); }}
+            />
+          </div>
         </form>
       </div>
 
@@ -255,16 +273,6 @@ export default function MyDuesPage() {
                               {tr('savings.pay')}
                             </button>
                           )}
-                          {due.payment && (
-                            <Link
-                              href="/approvals"
-                              className="btn-icon h-8 w-8 text-brand-500 hover:bg-brand-100"
-                              aria-label={tr('approvals.verify')}
-                              title={tr('approvals.verify')}
-                            >
-                              <Icon name="shield" className="h-4 w-4" />
-                            </Link>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -307,14 +315,17 @@ export default function MyDuesPage() {
                   <Input
                     label={tr('savings.amount')}
                     type="number"
-                    step="0.01"
-                    min="0.01"
                     value={payingDue ? (payingDue.totalDuePaisa / 100).toFixed(2) : ''}
-                    onChange={(e) => setPayForm({ ...payForm, amount: Math.round(Number(e.target.value) * 100) })}
-                    error={payErrors.amount}
-                    placeholder="0.00"
-                    required
                     readOnly
+                  />
+
+                  <PaymentSlipField
+                    file={slipFile}
+                    onChange={(file) => {
+                      setSlipFile(file);
+                      setPayErrors((prev) => ({ ...prev, slip: '' }));
+                    }}
+                    error={payErrors.slip}
                   />
 
                   <Input
