@@ -1,5 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import * as memberService from '../services/member.service.js';
+import * as savingsService from '../services/savings.service.js';
 
 /** GET /api/members — searchable, paginated member registry. */
 export const listMembers = asyncHandler(async (req, res) => {
@@ -44,6 +45,12 @@ export const deleteMember = asyncHandler(async (req, res) => {
 /** GET /api/members/:id/transactions */
 export const getMemberTransactions = asyncHandler(async (req, res) => {
   const result = await memberService.getMemberTransactions(req.params.id, req.query);
+  res.json({ success: true, data: result });
+});
+
+/** GET /api/members/:id/payments — payment history for the member profile. */
+export const getMemberPayments = asyncHandler(async (req, res) => {
+  const result = await savingsService.listMemberPayments(req.params.id, req.query);
   res.json({ success: true, data: result });
 });
 

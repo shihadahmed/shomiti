@@ -29,6 +29,7 @@ router.post(
 );
 
 router.get('/:id/transactions', memberIdParam, validate, memberController.getMemberTransactions);
+router.get('/:id/payments', memberIdParam, validate, memberController.getMemberPayments);
 router.get('/:id/photo', memberIdParam, validate, memberController.downloadPhoto);
 router.post(
   '/:id/photo',
