@@ -3,6 +3,7 @@ import ApiError from '../utils/ApiError.js';
 import config from '../config/env.js';
 import * as savingsService from '../services/savings.service.js';
 import { removeObsoleteMonthlyDues } from '../services/monthly-savings.service.js';
+import { runSavingsReminders } from '../services/savings-reminder.service.js';
 import User from '../models/User.js';
 import { ROLES, SAVINGS_TYPES } from '../config/constants.js';
 
@@ -77,8 +78,7 @@ async function executeSavingsCycle(req) {
 
   const cleanup = await removeObsoleteMonthlyDues();
 
-  // Placeholder for reminders (added in Task 4)
-  const reminders = { considered: 0, sentCount: 0, skippedCount: 0, channels: { inApp: 0, email: 0, sms: 0 }, windowOpen: false };
+  const reminders = await runSavingsReminders({ now: new Date(), actor, req });
 
   return {
     generatedCount: halfYearly.createdCount,

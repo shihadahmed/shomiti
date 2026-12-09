@@ -281,3 +281,97 @@ export async function sendAccountRejectedEmail({ to, name, reason }) {
 
   return sendMailWithTracking(options, { to, subject: options.subject });
 }
+
+function formatMoneyPaisa(paisa) {
+  return (Math.round(paisa || 0) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatDeadline(date) {
+  return date.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Dhaka',
+  });
+}
+
+function formatDeadlineBn(date) {
+  const bnMonths = [
+    'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+    'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+  ];
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value);
+  const day = get('day');
+  const month = get('month');
+  const year = get('year');
+  return `${day} ${bnMonths[month - 1]}, ${year}`;
+}
+
+/**
+ * Sends a monthly savings reminder email.
+ * @param {Object} options - { to, name, language, unpaidCount, totalPaisa, deadline, overdueCount, lateFeePaisa }
+ */
+export async function sendMonthlySavingsReminderEmail({
+  to,
+  name,
+  language = 'bn',
+  unpaidCount,
+  totalPaisa,
+  deadline,
+  overdueCount,
+  lateFeePaisa,
+}) {
+  if (!config.mail.enabled) {
+    if (config.isLocal) {
+      console.log(`[Email Service] Mail disabled. Would have sent savings reminder to: ${to}`);
+      return { sent: true, preview: 'Mail disabled in config' };
+    }
+    throw new Error('Email service is currently disabled.', 'MAIL_DISABLED');
+  }
+
+  const amount = formatMoneyPaisa(totalPaisa);
+  const feeAmount = formatMoneyPaisa(lateFeePaisa);
+  const formattedDeadline = language === 'bn' ? formatDeadlineBn(deadline) : formatDeadline(deadline);
+
+  if (language === 'bn') {
+    const base = `আপনার ${unpaidCount} মাসের মাসিক সঞ্চয় বাকি আছে। মোট পরিশোধযোগ্য: ৳${amount}। বিলম্ব ফি এড়াতে ${formattedDeadline} তারিখের মধ্যে পরিশোধ করুন।`;
+    const body = overdueCount > 0
+      ? `${base} ${overdueCount} মাসের জন্য ৳${feeAmount} বিলম্ব ফি প্রযোজ্য।`
+      : base;
+
+    const options = mailShell({
+      subject: 'মাসিক সঞ্চয়ের তাগাদা',
+      preview: `হ্যালো ${name}, আপনার ${unpaidCount} মাসের মাসিক সঞ্চয় বাকি আছে।`,
+      title: 'মাসিক সঞ্চয়ের তাগাদা',
+      body: [body],
+      action: 'বকেয়া পরিশোধ করুন',
+      actionUrl: `${config.frontendUrl}/savings/my/dues`,
+      footer: `যদি আপনি ইতিমধ্যে পরিশোধ করে থাকেন, তাহলে এই ইমেইলটি উপেক্ষা করুন। © ${new Date().getFullYear()} শপনির সমবায় সমিতি`,
+    });
+
+    return sendMailWithTracking(options, { to, subject: options.subject });
+  }
+
+  const base = `You have ${unpaidCount} unpaid monthly savings month(s). Total payable: ৳${amount}. Pay by ${formattedDeadline} to avoid the late fee.`;
+  const body = overdueCount > 0
+    ? `${base} A late fee of ৳${feeAmount} applies to ${overdueCount} overdue month(s).`
+    : base;
+
+  const options = mailShell({
+    subject: 'Monthly Savings Reminder',
+    preview: `Hello ${name}, you have ${unpaidCount} unpaid monthly savings month(s).`,
+    title: 'Monthly Savings Reminder',
+    body: [body],
+    action: 'Pay Dues',
+    actionUrl: `${config.frontendUrl}/savings/my/dues`,
+    footer: `If you have already paid, please ignore this email. © ${new Date().getFullYear()} Shopnonir Somobai Somitee`,
+  });
+
+  return sendMailWithTracking(options, { to, subject: options.subject });
+}

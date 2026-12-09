@@ -133,6 +133,20 @@ const config = {
     apiKey: process.env.CLOUDINARY_API_KEY,
     apiSecret: process.env.CLOUDINARY_API_SECRET,
   },
+  cronSecret: process.env.CRON_SECRET,
+  reminders: {
+    enabled: bool(process.env.SAVINGS_REMINDERS_ENABLED, true),
+    lazyEnabled: bool(process.env.SAVINGS_REMINDER_LAZY_ENABLED, true),
+    cooldownMs: int(process.env.SAVINGS_REMINDER_COOLDOWN_MS, 5 * 60 * 1000),
+  },
+  sms: {
+    enabled: bool(process.env.SMS_ENABLED, false),
+    apiUrl: process.env.SMS_API_URL || '',
+    apiKey: process.env.SMS_API_KEY || '',
+    senderId: process.env.SMS_SENDER_ID || 'SHOMITI',
+    authHeader: process.env.SMS_AUTH_HEADER || 'Authorization',
+    authPrefix: process.env.SMS_AUTH_PREFIX || 'Bearer ',
+  },
 };
 
 if (isProduction) {

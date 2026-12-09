@@ -67,6 +67,7 @@ export const NOTIFICATION_TYPE = Object.freeze({
   DUE_OVERDUE: 'due_overdue',
   PAYMENT_APPROVED: 'payment_approved',
   PAYMENT_REJECTED: 'payment_rejected',
+  SAVINGS_REMINDER: 'savings_reminder',
   SYSTEM: 'system',
 });
 
@@ -279,6 +280,7 @@ export const PERMISSION_CATEGORIES = Object.freeze([
       { key: 'savings.view', label: { en: 'View Savings', bn: 'সঞ্চয় দেখুন' }, description: { en: 'View savings accounts and transactions', bn: 'সঞ্চয় হিসাব ও লেনদেন দেখুন' } },
       { key: 'savings.configure', label: { en: 'Configure Rates', bn: 'রেট কনফিগার' }, description: { en: 'Configure savings rates and dues', bn: 'সঞ্চয় রেট ও বকেয়া কনফিগার করুন' } },
       { key: 'savings.trigger_dues', label: { en: 'Trigger Dues', bn: 'বকেয়া ট্রিগার' }, description: { en: 'Generate and trigger savings dues', bn: 'সঞ্চয় বকেয়া তৈরি ও চালু করুন' } },
+      { key: 'savings.manual_entry_all', label: { en: 'Manual Entry (All Members)', bn: 'ম্যানুয়াল এন্ট্রি (সকল সদস্য)' }, description: { en: 'Create manual savings entries for any member', bn: 'কোনো সদস্যের জন্য ম্যানুয়াল সঞ্চয় এন্ট্রি তৈরি করুন' } },
       { key: 'savings.view_own', label: { en: 'View Own Savings', bn: 'নিজের সঞ্চয় দেখুন' }, description: { en: 'View own savings accounts, dues and transactions', bn: 'নিজের সঞ্চয় অ্যাকাউন্ট, বকেয়া ও লেনদেন দেখুন' } },
     ],
   },
@@ -432,6 +434,7 @@ export const DEFAULT_SYSTEM_ROLES = Object.freeze([
       'savings.view',
       'savings.configure',
       'savings.trigger_dues',
+      'savings.manual_entry_all',
       'payments.view',
       'payments.online_logs',
       'payments.verify_slips',
