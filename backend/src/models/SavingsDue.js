@@ -9,6 +9,7 @@ const savingsDueSchema = new mongoose.Schema(
     period: { type: String, required: true }, // e.g., "2026-01", "2026-H1", "2026-H2"
     principalPaisa: { type: Number, required: true, min: 0 },
     lateFeePaisa: { type: Number, default: 0, min: 0 },
+    lateFeePercent: { type: Number, min: 0, max: 100 },
     totalDuePaisa: { type: Number, required: true, min: 0 },
     dueDate: { type: Date, required: true, index: true },
     status: {
