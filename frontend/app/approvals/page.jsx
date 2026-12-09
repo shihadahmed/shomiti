@@ -746,6 +746,36 @@ function SlipReviewModal({ open, onClose, slip, decision, onDecisionChange, subm
           </div>
         </div>
 
+        {slip.slipUrl && (
+          <div className="rounded-xl border border-brand-200 bg-white p-4">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-brand-500">
+              {tr('payments.slipFile')}
+            </p>
+            {String(slip.slipMimeType || '').startsWith('image/') ? (
+              <img
+                src={`/api/savings/payments/${slip._id}/slip`}
+                alt={tr('payments.slipFile')}
+                className="max-h-80 w-full rounded-lg border border-brand-100 object-contain"
+              />
+            ) : (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-100 bg-brand-50 p-3">
+                <span className="flex items-center gap-2 text-sm font-medium text-brand-800">
+                  <Icon name="fileText" className="h-5 w-5 text-brand-500" />
+                  {tr('payments.slipFile')}
+                </span>
+                <a
+                  href={`/api/savings/payments/${slip._id}/slip`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary text-xs"
+                >
+                  {tr('payments.viewSlip')}
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+
         <FormSection title={tr('approvals.decision')}>
           <div className="flex flex-wrap items-center gap-3 mb-4">
             <label className="inline-flex items-center gap-2 cursor-pointer">
