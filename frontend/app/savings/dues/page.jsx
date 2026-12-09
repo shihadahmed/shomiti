@@ -157,7 +157,11 @@ export default function DuesPage() {
       toast.success(tr('toast.created'));
       reload();
     } catch (requestError) {
-      toast.error(requestError?.message || tr('error.generic'));
+      if (requestError?.code === 'MONTHLY_DUES_COMPUTED') {
+        toast.error(tr('savings.monthlyDuesComputed'));
+      } else {
+        toast.error(requestError?.message || tr('error.generic'));
+      }
     }
   };
 
