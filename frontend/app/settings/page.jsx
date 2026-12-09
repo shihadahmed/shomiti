@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost } from '@/lib/useApi';
+import { useApi, apiPost, apiPatch } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import {
   Icon,
@@ -21,7 +21,10 @@ import {
   TableCell,
   TableBody,
   Pagination,
+  Input,
+  Alert,
 } from '@/components/ui/common';
+import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
 
 export default function SettingsPage() {
@@ -37,11 +40,43 @@ export default function SettingsPage() {
   const [auditPage, setAuditPage] = useState(1);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
+  const emptySavingsForm = {
+    monthlyPrincipal: '',
+    halfYearlyPrincipal: '',
+    monthlyDueDay: '20',
+    lateFeePercent: '5',
+  };
+
+  function toSavingsForm(settings) {
+    if (!settings) return emptySavingsForm;
+    return {
+      monthlyPrincipal: String((settings.monthlyPrincipalPaisa || 0) / 100),
+      halfYearlyPrincipal: String((settings.halfYearlyPrincipalPaisa || 0) / 100),
+      monthlyDueDay: String(settings.monthlyDueDay ?? 20),
+      lateFeePercent: String(settings.lateFeePercent ?? 5),
+    };
+  }
+
   const { data: auditData, loading: auditLoading, error: auditError } = useApi(
     '/audit',
     { page: auditPage, limit: 20 },
     { enabled: isAuthenticated && activeTab === 'audit' }
   );
+
+  const canManageSavings = hasRole('super_admin') || hasRole('treasurer');
+  const { data: savingsData, loading: savingsLoading, error: savingsError, reload: reloadSavings } = useApi(
+    '/savings/settings',
+    undefined,
+    { enabled: isAuthenticated && canManageSavings && activeTab === 'savings' }
+  );
+
+  const [savingsForm, setSavingsForm] = useState(emptySavingsForm);
+  const [savingsSubmitting, setSavingsSubmitting] = useState(false);
+  const [savingsFormError, setSavingsFormError] = useState('');
+
+  useEffect(() => {
+    if (savingsData) setSavingsForm(toSavingsForm(savingsData.settings || savingsData));
+  }, [savingsData]);
 
   useEffect(() => {
     setMounted(true);
@@ -81,6 +116,7 @@ export default function SettingsPage() {
 
   const tabs = [
     { value: 'general', label: tr('settings.general') || 'General' },
+    ...(canManageSavings ? [{ value: 'savings', label: tr('settings.savingsRules') || 'Savings & Payment Rules' }] : []),
     ...(hasRole('super_admin') ? [{ value: 'audit', label: tr('settings.audit') || 'Audit Trail' }] : []),
   ];
 
@@ -119,6 +155,20 @@ export default function SettingsPage() {
             error={auditError}
             page={auditPage}
             setPage={setAuditPage}
+          />
+        )}
+
+        {activeTab === 'savings' && (
+          <SavingsConfigSection
+            form={savingsForm}
+            setForm={setSavingsForm}
+            submitting={savingsSubmitting}
+            formError={savingsFormError}
+            setFormError={setSavingsFormError}
+            loading={savingsLoading}
+            error={savingsError}
+            reload={reloadSavings}
+            canManage={canManageSavings}
           />
         )}
 
@@ -386,6 +436,150 @@ function ChangePasswordModal({ onClose }) {
         </form>
       </div>
     </div>
+  );
+}
+
+function SavingsConfigSection({
+  form,
+  setForm,
+  submitting,
+  formError,
+  setFormError,
+  loading,
+  error,
+  reload,
+  canManage,
+}) {
+  const { tr } = useLang();
+
+  if (!canManage) return null;
+
+  const update = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setFormError('');
+
+    const monthly = Number(form.monthlyPrincipal);
+    const halfYearly = Number(form.halfYearlyPrincipal);
+    const dueDay = Number(form.monthlyDueDay);
+    const lateFee = Number(form.lateFeePercent);
+
+    if (!Number.isFinite(monthly) || monthly <= 0 || !Number.isFinite(halfYearly) || halfYearly <= 0) {
+      setFormError(tr('error.validation'));
+      return;
+    }
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
+      setFormError(tr('savings.dueDayHint'));
+      return;
+    }
+    if (!Number.isFinite(lateFee) || lateFee < 0 || lateFee > 100) {
+      setFormError(tr('error.validation'));
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await apiPatch('/savings/settings', {
+        monthlyPrincipalPaisa: Math.round(monthly * 100),
+        halfYearlyPrincipalPaisa: Math.round(halfYearly * 100),
+        monthlyDueDay: dueDay,
+        lateFeePercent: lateFee,
+      });
+      toast.success(tr('savings.configSaved'));
+      reload({ quiet: true });
+    } catch (submitError) {
+      setFormError(submitError?.response?.data?.message || submitError?.message || tr('error.generic'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center">
+        <LoadingSpinner size="lg" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <Alert variant="danger" title={tr('common.error')}>
+        <div className="flex flex-wrap items-center gap-3">
+          <span>{error}</span>
+          <Button type="button" variant="secondary" onClick={() => reload()}>
+            {tr('common.retry')}
+          </Button>
+        </div>
+      </Alert>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
+      <FormSection title={tr('savings.configTitle')} description={tr('savings.configHint')}>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Input
+            label={tr('savings.monthlyPrincipal')}
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            value={form.monthlyPrincipal}
+            onChange={update('monthlyPrincipal')}
+            hint={tr('savings.principalHint')}
+            required
+          />
+          <Input
+            label={tr('savings.halfYearlyPrincipal')}
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            value={form.halfYearlyPrincipal}
+            onChange={update('halfYearlyPrincipal')}
+            hint={tr('savings.principalHint')}
+            required
+          />
+          <Input
+            label={tr('savings.monthlyDueDay')}
+            type="number"
+            min="1"
+            max="28"
+            step="1"
+            inputMode="numeric"
+            value={form.monthlyDueDay}
+            onChange={update('monthlyDueDay')}
+            hint={tr('savings.dueDayHint')}
+            required
+          />
+          <Input
+            label={tr('savings.lateFeePercent')}
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            inputMode="decimal"
+            value={form.lateFeePercent}
+            onChange={update('lateFeePercent')}
+            hint={tr('savings.lateFeeHint')}
+            required
+          />
+        </div>
+        {formError && (
+          <p className="mt-4 text-sm font-medium text-red-600" role="alert">
+            {formError}
+          </p>
+        )}
+      </FormSection>
+
+      <FormActions>
+        <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')}>
+          {tr('common.save')}
+        </Button>
+      </FormActions>
+    </form>
   );
 }
 

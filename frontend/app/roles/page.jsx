@@ -33,6 +33,7 @@ const PERMISSION_CATEGORIES = [
       { key: 'savings.view', labelKey: 'perm.savings.view' },
       { key: 'savings.configure', labelKey: 'perm.savings.configure' },
       { key: 'savings.trigger_dues', labelKey: 'perm.savings.trigger_dues' },
+      { key: 'savings.manual_entry_all', labelKey: 'perm.savings.manual_entry_all' },
       { key: 'savings.view_own', labelKey: 'perm.savings.view_own' },
     ],
   },
