@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi } from '@/lib/useApi';
+import { useApi, apiPost, apiGet } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import {
@@ -20,7 +20,11 @@ import {
   StatusBadge,
   Pagination,
   SearchInput,
+  Button,
+  Modal,
 } from '@/components/ui/common';
+import { FormSection, FormActions } from '@/components/ui/form';
+import { toast } from 'react-toastify';
 
 const TRANSACTION_TYPES = [
   { value: '', label: 'All Types' },
@@ -49,6 +53,8 @@ export default function SavingsPage() {
   const router = useRouter();
   const { tr, lang } = useLang();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const canManualEntry = hasPermission('savings.manual_entry_all');
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -59,6 +65,26 @@ export default function SavingsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+
+  // Manual entry modal state
+  const [manualEntryOpen, setManualEntryOpen] = useState(false);
+  const [manualEntryLoading, setManualEntryLoading] = useState(false);
+  const [manualEntryForm, setManualEntryForm] = useState({
+    memberId: '',
+    memberSearch: '',
+    savingsType: 'monthly',
+    period: '',
+    amount: '',
+    method: 'cash',
+    paidAt: '',
+    providerRef: '',
+    senderNumber: '',
+    bankName: '',
+    note: '',
+    isCustomAmount: false,
+  });
+  const [memberSearchResults, setMemberSearchResults] = useState([]);
+  const [memberSearchLoading, setMemberSearchLoading] = useState(false);
 
   // Memoize query params to prevent unnecessary re-fetches
   const queryParams = useMemo(() => ({
@@ -116,6 +142,79 @@ export default function SavingsPage() {
 
   const hasActiveFilters = Boolean(search || typeFilter || methodFilter || statusFilter || fromDate || toDate);
 
+  // Member search for manual entry modal
+  const searchMembers = useCallback(async (query) => {
+    if (!query.trim() || query.length < 2) {
+      setMemberSearchResults([]);
+      return;
+    }
+    setMemberSearchLoading(true);
+    try {
+      const res = await apiGet('/members', { search: query, limit: 10, page: 1 });
+      setMemberSearchResults(res?.items || []);
+    } catch (err) {
+      setMemberSearchResults([]);
+    } finally {
+      setMemberSearchLoading(false);
+    }
+  }, []);
+
+  // Handle manual entry form changes
+  const handleManualEntryChange = (field, value) => {
+    setManualEntryForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  // Handle member selection from search results
+  const selectMember = (member) => {
+    handleManualEntryChange('memberId', member._id);
+    handleManualEntryChange('memberSearch', member.fullName || member.fullNameBn || member.code);
+    setMemberSearchResults([]);
+  };
+
+  // Submit manual entry
+  const handleManualEntrySubmit = async (e) => {
+    e.preventDefault();
+    setManualEntryLoading(true);
+    try {
+      const payload = {
+        memberId: manualEntryForm.memberId,
+        savingsType: manualEntryForm.savingsType,
+        period: manualEntryForm.period,
+        amount: Number(manualEntryForm.amount),
+        method: manualEntryForm.method,
+        paidAt: manualEntryForm.paidAt || undefined,
+        providerRef: manualEntryForm.providerRef || undefined,
+        senderNumber: manualEntryForm.senderNumber || undefined,
+        bankName: manualEntryForm.bankName || undefined,
+        note: manualEntryForm.note || undefined,
+        isCustomAmount: manualEntryForm.isCustomAmount,
+      };
+
+      await apiPost('/savings/manual-entry', payload);
+      toast.success(tr('savings.manualEntryCreated'));
+      setManualEntryOpen(false);
+      setManualEntryForm({
+        memberId: '',
+        memberSearch: '',
+        savingsType: 'monthly',
+        period: '',
+        amount: '',
+        method: 'cash',
+        paidAt: '',
+        providerRef: '',
+        senderNumber: '',
+        bankName: '',
+        note: '',
+        isCustomAmount: false,
+      });
+      reload();
+    } catch (err) {
+      toast.error(err?.message || tr('error.generic'));
+    } finally {
+      setManualEntryLoading(false);
+    }
+  };
+
   if (!mounted || checking) {
     return (
       <AppShell>
@@ -149,6 +248,16 @@ export default function SavingsPage() {
             <Icon name="target" className="h-4 w-4" />
             {tr('savings.recordPayment')}
           </Link>
+          {canManualEntry && (
+            <Button
+              variant="primary"
+              onClick={() => setManualEntryOpen(true)}
+              className="inline-flex items-center gap-2"
+            >
+              <Icon name="plus" className="h-4 w-4" />
+              {tr('savings.manualEntry')}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -326,6 +435,22 @@ export default function SavingsPage() {
           </>
         )}
       </div>
+
+      {/* Manual Savings Entry Modal */}
+      <ManualEntryModal
+        open={manualEntryOpen}
+        onClose={() => setManualEntryOpen(false)}
+        form={manualEntryForm}
+        onChange={handleManualEntryChange}
+        onSubmit={handleManualEntrySubmit}
+        loading={manualEntryLoading}
+        memberSearch={manualEntryForm.memberSearch}
+        onMemberSearch={searchMembers}
+        memberSearchResults={memberSearchResults}
+        memberSearchLoading={memberSearchLoading}
+        onSelectMember={selectMember}
+        tr={tr}
+      />
     </AppShell>
   );
 }
@@ -345,5 +470,261 @@ function MethodBadge({ method }) {
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${current.bg}`}>
       {current.label}
     </span>
+  );
+}
+
+function ManualEntryModal({
+  open,
+  onClose,
+  form,
+  onChange,
+  onSubmit,
+  loading,
+  memberSearch,
+  onMemberSearch,
+  memberSearchResults,
+  memberSearchLoading,
+  onSelectMember,
+  tr,
+}) {
+  const SAVINGS_TYPES = [
+    { value: 'monthly', label: tr('savings.monthly') },
+    { value: 'half_yearly', label: tr('savings.halfYearly') },
+    { value: 'one_time', label: tr('savings.oneTime') },
+  ];
+
+  const PAYMENT_METHODS = [
+    { value: 'cash', label: tr('method.cash') },
+    { value: 'bkash', label: tr('method.bkash') },
+    { value: 'nagad', label: tr('method.nagad') },
+    { value: 'rocket', label: tr('method.rocket') },
+    { value: 'bank_transfer', label: tr('method.bank_transfer') },
+  ];
+
+  // Debounced member search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      onMemberSearch(memberSearch);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [memberSearch, onMemberSearch]);
+
+  const handleMethodChange = (method) => {
+    onChange('method', method);
+  };
+
+  const handleSavingsTypeChange = (type) => {
+    onChange('savingsType', type);
+    // Reset custom amount flag when switching types
+    if (type !== 'one_time') {
+      onChange('isCustomAmount', false);
+    }
+  };
+
+  return (
+    <Modal isOpen={open} onClose={onClose} title={tr('savings.manualEntry')} size="lg">
+      <form onSubmit={onSubmit} className="space-y-5">
+        {/* Member Search */}
+        <FormSection title={tr('savings.selectMember')}>
+          <div className="relative">
+            <Input
+              label={tr('savings.memberSearch')}
+              type="text"
+              value={memberSearch}
+              onChange={(e) => onChange('memberSearch', e.target.value)}
+              placeholder={tr('savings.memberSearchPlaceholder')}
+              required
+            />
+            {memberSearchLoading && (
+              <div className="absolute right-3 top-[38px] flex items-center gap-1.5 text-xs text-brand-500">
+                <span className="animate-spin">⟳</span>
+                {tr('common.searching')}
+              </div>
+            )}
+          </div>
+          {memberSearchResults.length > 0 && (
+            <div className="mt-3 max-h-48 overflow-y-auto border border-brand-200 rounded-xl bg-white">
+              {memberSearchResults.map((member) => (
+                <button
+                  type="button"
+                  key={member._id}
+                  onClick={() => onSelectMember(member)}
+                  className="w-full px-4 py-3 text-left hover:bg-brand-50 transition flex items-center gap-3 border-b border-brand-100 last:border-0"
+                >
+                  <div className="flex-1 min-w-0">
+                    <p className="font-medium text-brand-900 truncate">
+                      {member.fullNameBn || member.fullName}
+                    </p>
+                    <p className="text-xs text-brand-500 font-mono">
+                      {tr('members.code')}: {member.code} · {tr('members.phone')}: {member.phone}
+                    </p>
+                  </div>
+                  <Icon name="check" className="h-5 w-5 text-brand-600" />
+                </button>
+              ))}
+            </div>
+          )}
+          {form.memberId && (
+            <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+              <div>
+                <p className="font-medium text-emerald-800">{tr('savings.memberSelected')}</p>
+                <p className="text-xs text-emerald-600 font-mono">
+                  {form.memberSearch}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange('memberId', '')}
+                className="text-emerald-600 hover:text-emerald-800 text-sm font-medium"
+              >
+                {tr('common.change')}
+              </button>
+            </div>
+          )}
+        </FormSection>
+
+        {/* Savings Type & Period */}
+        <FormSection title={tr('savings.entryDetails')}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-brand-700 mb-1">
+                {tr('savings.savingsType')}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {SAVINGS_TYPES.map((type) => (
+                  <button
+                    type="button"
+                    key={type.value}
+                    onClick={() => handleSavingsTypeChange(type.value)}
+                    className={`px-4 py-2 rounded-xl text-sm font-medium transition ${
+                      form.savingsType === type.value
+                        ? 'bg-brand-700 text-white shadow-sm'
+                        : 'bg-brand-50 text-brand-700 hover:bg-brand-100 border border-brand-200'
+                    }`}
+                  >
+                    {type.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <Input
+              label={tr('savings.period')}
+              type="text"
+              value={form.period}
+              onChange={(e) => onChange('period', e.target.value)}
+              placeholder={form.savingsType === 'monthly' ? 'YYYY-MM' : form.savingsType === 'half_yearly' ? 'YYYY-H1/YYYY-H2' : tr('savings.periodPlaceholder')}
+              hint={form.savingsType === 'monthly' ? tr('savings.monthlyPeriodHint') : form.savingsType === 'half_yearly' ? tr('savings.halfYearlyPeriodHint') : tr('savings.oneTimePeriodHint')}
+              required
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 mt-4">
+            <Input
+              label={tr('savings.amount')}
+              type="number"
+              min="0.01"
+              step="0.01"
+              inputMode="decimal"
+              value={form.amount}
+              onChange={(e) => onChange('amount', e.target.value)}
+              hint={form.savingsType === 'one_time' || form.isCustomAmount ? tr('savings.customAmountHint') : tr('savings.fixedAmountHint')}
+              required
+            />
+
+            {form.savingsType !== 'one_time' && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.isCustomAmount}
+                  onChange={(e) => onChange('isCustomAmount', e.target.checked)}
+                  className="rounded border-brand-300 text-brand-700 focus:ring-brand-500"
+                />
+                <span className="text-sm text-brand-700">{tr('savings.customAmountLabel')}</span>
+              </label>
+            )}
+
+            <Select
+              label={tr('savings.method')}
+              value={form.method}
+              onChange={(e) => handleMethodChange(e.target.value)}
+              options={PAYMENT_METHODS}
+              required
+            />
+
+            <Input
+              label={tr('savings.paidAt')}
+              type="datetime-local"
+              value={form.paidAt}
+              onChange={(e) => onChange('paidAt', e.target.value)}
+              hint={tr('savings.paidAtHint')}
+            />
+          </div>
+        </FormSection>
+
+        {/* Payment Details (conditional) */}
+        {(form.method === 'bkash' || form.method === 'nagad' || form.method === 'rocket') && (
+          <FormSection title={tr('savings.mobilePaymentDetails')}>
+            <Input
+              label={tr('savings.senderNumber')}
+              type="tel"
+              value={form.senderNumber}
+              onChange={(e) => onChange('senderNumber', e.target.value)}
+              placeholder="017XXXXXXXX"
+              hint={tr('savings.senderNumberHint')}
+            />
+            <Input
+              label={tr('savings.providerRef')}
+              type="text"
+              value={form.providerRef}
+              onChange={(e) => onChange('providerRef', e.target.value)}
+              placeholder={tr('savings.providerRefPlaceholder')}
+              hint={tr('savings.providerRefHint')}
+            />
+          </FormSection>
+        )}
+
+        {form.method === 'bank_transfer' && (
+          <FormSection title={tr('savings.bankTransferDetails')}>
+            <Input
+              label={tr('savings.bankName')}
+              type="text"
+              value={form.bankName}
+              onChange={(e) => onChange('bankName', e.target.value)}
+              placeholder={tr('savings.bankNamePlaceholder')}
+              hint={tr('savings.bankNameHint')}
+            />
+            <Input
+              label={tr('savings.providerRef')}
+              type="text"
+              value={form.providerRef}
+              onChange={(e) => onChange('providerRef', e.target.value)}
+              placeholder={tr('savings.providerRefPlaceholder')}
+              hint={tr('savings.providerRefHint')}
+            />
+          </FormSection>
+        )}
+
+        {/* Remarks */}
+        <FormSection title={tr('savings.remarks')}>
+          <textarea
+            value={form.note}
+            onChange={(e) => onChange('note', e.target.value)}
+            placeholder={tr('savings.notePlaceholder')}
+            rows={3}
+            className="w-full px-3 py-2 border border-brand-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition"
+          />
+        </FormSection>
+
+        <FormActions>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
+            {tr('common.cancel')}
+          </Button>
+          <Button type="submit" loading={loading} loadingLabel={tr('common.saving')}>
+            {tr('savings.createManualEntry')}
+          </Button>
+        </FormActions>
+      </form>
+    </Modal>
   );
 }
