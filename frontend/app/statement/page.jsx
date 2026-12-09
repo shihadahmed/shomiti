@@ -1,141 +1,139 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { toast } from 'react-toastify';
 import { useLang } from '@/lib/useLang';
 import { useAuthStore } from '@/lib/auth';
+import { useApi, apiGet, describeApiError } from '@/lib/useApi';
+import { downloadFile } from '@/lib/download';
 import AppShell from '@/components/layout/AppShell';
-import { PageHeader, Card, Badge, Icon, Input, Button, EmptyState, Pagination, Alert, formatMoney } from '@/components/ui/common';
+import {
+  PageHeader,
+  Card,
+  Badge,
+  Icon,
+  Input,
+  Select,
+  Button,
+  EmptyState,
+  Pagination,
+  Alert,
+  LoadingSpinner,
+  formatMoney,
+  formatDate,
+} from '@/components/ui/common';
+
+const TYPE_VARIANTS = {
+  deposit: 'success',
+  withdrawal: 'danger',
+  adjustment: 'info',
+  interest: 'warning',
+  fee: 'default',
+};
+
+const STATUS_VARIANTS = {
+  posted: 'success',
+  pending_approval: 'warning',
+  rejected: 'danger',
+  cancelled: 'default',
+};
 
 export default function StatementPage() {
   const { tr } = useLang();
   const user = useAuthStore((state) => state.user);
-  const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 });
-  const [filter, setFilter] = useState({ 
-    from: '', 
-    to: '', 
-    type: 'all',
-    account: 'all',
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const memberId = user?.memberId;
+
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState({ from: '', to: '', type: '', account: '' });
+  const [exporting, setExporting] = useState('');
+
+  const params = useMemo(
+    () => ({
+      page,
+      limit: 20,
+      from: filter.from || undefined,
+      to: filter.to || undefined,
+      type: filter.type || undefined,
+      account: filter.account || undefined,
+    }),
+    [page, filter],
+  );
+
+  const { data, loading, error } = useApi('/savings/statement', params, {
+    enabled: isAuthenticated && Boolean(memberId),
   });
-  const [summary, setSummary] = useState({ totalCredit: 0, totalDebit: 0, balance: 0 });
-  const [accounts, setAccounts] = useState([]);
 
-  const fetchStatement = async () => {
-    if (!user?.memberId) return;
-    
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: pagination.page,
-        limit: pagination.limit,
-        memberId: user.memberId,
-      });
-      
-      if (filter.from) params.append('from', filter.from);
-      if (filter.to) params.append('to', filter.to);
-      if (filter.type !== 'all') params.append('type', filter.type);
-      if (filter.account !== 'all') params.append('account', filter.account);
-
-      const res = await fetch(`/api/savings/statement?${params.toString()}`);
-      const data = await res.json();
-      
-      if (data.success) {
-        setTransactions(data.data.items);
-        setPagination(prev => ({ ...prev, ...data.data.meta }));
-        setSummary(data.data.summary || { totalCredit: 0, totalDebit: 0, balance: 0 });
-      }
-    } catch (error) {
-      console.error('Failed to fetch statement:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchAccounts = async () => {
-    if (!user?.memberId) return;
-    
-    try {
-      const res = await fetch(`/api/savings/accounts?memberId=${user.memberId}`);
-      const data = await res.json();
-      if (data.success) {
-        setAccounts(data.data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch accounts:', error);
-    }
-  };
+  const { data: dashboard } = useApi('/savings/my', undefined, {
+    enabled: isAuthenticated && Boolean(memberId),
+  });
 
   useEffect(() => {
-    fetchStatement();
-    fetchAccounts();
-  }, [pagination.page, filter.from, filter.to, filter.type, filter.account, user?.memberId]);
+    setPage(1);
+  }, [filter.from, filter.to, filter.type, filter.account]);
 
-  const handleExport = async (format = 'pdf') => {
-    if (!user?.memberId) return;
-    
+  const transactions = data?.items || [];
+  const summary = data?.summary || { totalCredit: 0, totalDebit: 0, balance: 0 };
+  const accounts = dashboard?.accounts || [];
+
+  const handleExport = async (format) => {
+    if (!memberId || exporting) return;
+    setExporting(format);
     try {
-      const params = new URLSearchParams({
-        memberId: user.memberId,
-        format,
-      });
-      
-      if (filter.from) params.append('from', filter.from);
-      if (filter.to) params.append('to', filter.to);
-      if (filter.type !== 'all') params.append('type', filter.type);
-      if (filter.account !== 'all') params.append('account', filter.account);
-
-      const res = await fetch(`/api/savings/statement/export?${params.toString()}`);
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `statement-${filter.from || 'all'}-to-${filter.to || 'now'}.${format === 'pdf' ? 'pdf' : 'csv'}`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-    } catch (error) {
-      console.error('Export failed:', error);
-      alert(tr('toast.fileUploadFailed') || 'Export failed');
+      if (format === 'pdf') {
+        const query = new URLSearchParams();
+        if (filter.from) query.set('from', filter.from);
+        if (filter.to) query.set('to', filter.to);
+        if (filter.type) query.set('type', filter.type);
+        if (filter.account) query.set('account', filter.account);
+        await downloadFile(`/api/savings/statement/pdf?${query.toString()}`, 'savings-statement.pdf');
+      } else {
+        const exported = await apiGet('/savings/statement/export', { ...params, page: 1, limit: 10000 });
+        const rows = exported?.items || [];
+        const header = ['Date', 'Transaction No', 'Type', 'Account', 'Amount (Paisa)', 'Status', 'Receipt No'];
+        const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+        const lines = [
+          header.map(escape).join(','),
+          ...rows.map((txn) =>
+            [
+              new Date(txn.createdAt).toISOString(),
+              txn.txnNo,
+              txn.type,
+              txn.account?.accountNo,
+              txn.amountPaisa,
+              txn.status,
+              txn.receiptNo,
+            ]
+              .map(escape)
+              .join(','),
+          ),
+        ];
+        const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'savings-statement.csv';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (exportError) {
+      toast.error(describeApiError(exportError) || tr('payments.downloadFailed'));
+    } finally {
+      setExporting('');
     }
   };
 
-  const formatDate = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  };
-
-  const getTypeBadge = (type) => {
-    const badges = {
-      deposit: { variant: 'success', label: tr('txn.deposit') || 'Deposit' },
-      withdrawal: { variant: 'danger', label: tr('txn.withdrawal') || 'Withdrawal' },
-      adjustment: { variant: 'info', label: tr('txn.adjustment') || 'Adjustment' },
-      interest: { variant: 'warning', label: tr('txn.interest') || 'Interest' },
-      fee: { variant: 'default', label: tr('txn.fee') || 'Fee' },
-    };
-    return badges[type] || { variant: 'default', label: type };
-  };
-
-  const getStatusBadge = (status) => {
-    const badges = {
-      posted: { variant: 'success', label: 'Posted' },
-      pending_approval: { variant: 'warning', label: 'Pending Approval' },
-      rejected: { variant: 'danger', label: 'Rejected' },
-      cancelled: { variant: 'default', label: 'Cancelled' },
-    };
-    return badges[status] || { variant: 'default', label: status };
-  };
-
-  if (!user?.memberId) {
+  if (!memberId) {
     return (
       <AppShell>
         <PageHeader title={tr('statement.title')} subtitle={tr('statement.credit')} />
         <Alert variant="warning">
           <Icon name="alertTriangle" className="h-5 w-5" />
           <div>
-            <p className="font-medium">{tr('profile.noMember') || 'No member profile linked'}</p>
-            <p className="text-sm mt-1">{tr('profile.noMemberDesc') || 'Please contact the administrator to link your account to a member profile.'}</p>
+            <p className="font-medium">{tr('profile.noMember')}</p>
+            <p className="mt-1 text-sm">{tr('profile.noMemberDesc')}</p>
           </div>
         </Alert>
       </AppShell>
@@ -144,109 +142,107 @@ export default function StatementPage() {
 
   return (
     <AppShell>
-      <PageHeader 
-        title={tr('statement.title') || 'Transaction Statement'}
-        subtitle={`${tr('statement.credit') || 'Credit'} / ${tr('statement.debit') || 'Debit'}`}
-        action={
+      <PageHeader
+        title={tr('statement.title')}
+        subtitle={`${tr('statement.credit')} / ${tr('statement.debit')}`}
+        actions={
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => handleExport('csv')} icon="download">
-              {tr('statement.downloadCsv') || 'Download CSV'}
+            <Button
+              variant="secondary"
+              onClick={() => handleExport('csv')}
+              loading={exporting === 'csv'}
+              loadingLabel={tr('common.loading')}
+            >
+              {tr('statement.downloadCsv')}
             </Button>
-            <Button onClick={() => handleExport('pdf')} icon="file">
-              {tr('statement.downloadPdf') || 'Download PDF'}
+            <Button
+              onClick={() => handleExport('pdf')}
+              loading={exporting === 'pdf'}
+              loadingLabel={tr('common.loading')}
+            >
+              {tr('statement.downloadPdf')}
             </Button>
           </div>
         }
       />
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <Card className="p-4 border-l-4 border-green-500">
-          <p className="text-sm text-brand-500">{tr('statement.credit') || 'Total Credit'}</p>
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card className="border-l-4 border-green-500 p-4">
+          <p className="text-sm text-brand-500">{tr('statement.credit')}</p>
           <p className="text-2xl font-bold text-green-600">{formatMoney(summary.totalCredit || 0)}</p>
         </Card>
-        <Card className="p-4 border-l-4 border-red-500">
-          <p className="text-sm text-brand-500">{tr('statement.debit') || 'Total Debit'}</p>
+        <Card className="border-l-4 border-red-500 p-4">
+          <p className="text-sm text-brand-500">{tr('statement.debit')}</p>
           <p className="text-2xl font-bold text-red-600">{formatMoney(summary.totalDebit || 0)}</p>
         </Card>
-        <Card className="p-4 border-l-4 border-brand-500">
-          <p className="text-sm text-brand-500">{tr('savings.balanceAfter') || 'Net Balance'}</p>
+        <Card className="border-l-4 border-brand-500 p-4">
+          <p className="text-sm text-brand-500">{tr('savings.balanceAfter')}</p>
           <p className="text-2xl font-bold text-brand-900">{formatMoney(summary.balance || 0)}</p>
         </Card>
       </div>
 
-      {/* Filters */}
-      <Card className="p-4 mb-6">
-        <div className="flex flex-col sm:flex-row gap-4 items-end">
+      <Card className="mb-6 p-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
           <div className="flex-1">
-            <label className="label">{tr('statement.dateFrom') || 'From Date'}</label>
             <Input
+              label={tr('statement.dateFrom')}
               type="date"
               value={filter.from}
-              onChange={(e) => { setFilter({...filter, from: e.target.value}); setPagination(p => ({...p, page: 1})); }}
-              className="mt-1"
+              onChange={(event) => setFilter((prev) => ({ ...prev, from: event.target.value }))}
             />
           </div>
           <div className="flex-1">
-            <label className="label">{tr('statement.dateTo') || 'To Date'}</label>
             <Input
+              label={tr('statement.dateTo')}
               type="date"
               value={filter.to}
-              onChange={(e) => { setFilter({...filter, to: e.target.value}); setPagination(p => ({...p, page: 1})); }}
-              className="mt-1"
+              onChange={(event) => setFilter((prev) => ({ ...prev, to: event.target.value }))}
             />
           </div>
           <div className="flex-1">
-            <label className="label">{tr('savings.type') || 'Transaction Type'}</label>
             <Select
+              label={tr('savings.type')}
               value={filter.type}
-              onChange={(e) => { setFilter({...filter, type: e.target.value}); setPagination(p => ({...p, page: 1})); }}
+              onChange={(event) => setFilter((prev) => ({ ...prev, type: event.target.value }))}
               options={[
-                { value: 'all', label: tr('common.all') },
+                { value: '', label: tr('common.all') },
                 { value: 'deposit', label: tr('txn.deposit') },
                 { value: 'withdrawal', label: tr('txn.withdrawal') },
                 { value: 'adjustment', label: tr('txn.adjustment') },
                 { value: 'interest', label: tr('txn.interest') },
                 { value: 'fee', label: tr('txn.fee') },
               ]}
-              className="mt-1"
             />
           </div>
           <div className="flex-1">
-            <label className="label">{tr('savings.account') || 'Account'}</label>
             <Select
+              label={tr('savings.account')}
               value={filter.account}
-              onChange={(e) => { setFilter({...filter, account: e.target.value}); setPagination(p => ({...p, page: 1})); }}
+              onChange={(event) => setFilter((prev) => ({ ...prev, account: event.target.value }))}
               options={[
-                { value: 'all', label: tr('common.all') },
-                ...accounts.map(acc => ({ value: acc._id, label: `${acc.accountNo} (${acc.type})` })),
+                { value: '', label: tr('common.all') },
+                ...accounts.map((account) => ({
+                  value: account._id,
+                  label: `${account.accountNo} (${tr(`savings.${account.type}`)})`,
+                })),
               ]}
-              className="mt-1"
             />
-          </div>
-          <div>
-            <Button onClick={fetchStatement} disabled={loading}>
-              <Icon name="search" className="mr-2 h-4 w-4" />
-              {tr('common.search') || 'Filter'}
-            </Button>
           </div>
         </div>
       </Card>
 
-      {/* Transactions Table */}
       <Card className="p-4">
         {loading && transactions.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-2 border-brand-500 border-t-transparent" />
-            <p className="mt-2 text-brand-500">{tr('common.loading')}</p>
+          <div className="flex justify-center py-12">
+            <LoadingSpinner size="lg" />
           </div>
+        ) : error ? (
+          <EmptyState icon="alert" title={tr('common.error')} description={error} />
         ) : transactions.length === 0 ? (
           <EmptyState
             icon="file"
-            title={tr('statement.noTransactions') || 'No transactions found'}
-            description={filter.from || filter.to 
-              ? tr('statement.noTransactions') || 'No transactions found for the selected period.'
-              : 'Your transaction history will appear here.'}
+            title={tr('statement.noTransactions')}
+            description={filter.from || filter.to ? tr('statement.noTransactions') : tr('common.noData')}
           />
         ) : (
           <>
@@ -254,14 +250,14 @@ export default function StatementPage() {
               <table className="table w-full">
                 <thead>
                   <tr>
-                    <th className="w-1/6">{tr('savings.date') || 'Date'}</th>
-                    <th className="w-1/6">{tr('savings.type') || 'Type'}</th>
-                    <th className="w-1/6">{tr('savings.account') || 'Account'}</th>
-                    <th className="w-1/6">{tr('statement.credit') || 'Credit'}</th>
-                    <th className="w-1/6">{tr('statement.debit') || 'Debit'}</th>
-                    <th className="w-1/6">{tr('savings.balanceAfter') || 'Balance'}</th>
-                    <th className="w-1/6">{tr('savings.status') || 'Status'}</th>
-                    <th className="w-1/6">{tr('savings.receipt') || 'Receipt'}</th>
+                    <th>{tr('savings.date')}</th>
+                    <th>{tr('savings.type')}</th>
+                    <th>{tr('savings.account')}</th>
+                    <th>{tr('statement.credit')}</th>
+                    <th>{tr('statement.debit')}</th>
+                    <th>{tr('savings.balanceAfter')}</th>
+                    <th>{tr('savings.status')}</th>
+                    <th>{tr('savings.receipt')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -269,22 +265,23 @@ export default function StatementPage() {
                     <tr key={txn._id}>
                       <td className="text-sm text-brand-600">{formatDate(txn.createdAt)}</td>
                       <td>
-                        {(() => {
-                          const badge = getTypeBadge(txn.type);
-                          return <Badge variant={badge.variant}>{badge.label}</Badge>;
-                        })()}
+                        <Badge variant={TYPE_VARIANTS[txn.type] || 'default'}>
+                          {tr(`txn.${txn.type}`) || txn.type}
+                        </Badge>
                       </td>
                       <td className="text-sm text-brand-600">
                         {txn.account?.accountNo || '—'}
-                        <span className="text-brand-400 ml-1 text-xs">({txn.account?.type || ''})</span>
+                        {txn.account?.type && (
+                          <span className="ml-1 text-xs text-brand-400">({tr(`savings.${txn.account.type}`)})</span>
+                        )}
                       </td>
-                      <td className="text-green-600 font-medium">
-                        {txn.type === 'deposit' || txn.type === 'interest' || txn.type === 'adjustment' 
-                          ? formatMoney(txn.amountPaisa || 0) 
+                      <td className="font-medium text-green-600">
+                        {['deposit', 'interest'].includes(txn.type) || (txn.type === 'adjustment' && txn.amountPaisa > 0)
+                          ? formatMoney(txn.amountPaisa || 0)
                           : '—'}
                       </td>
-                      <td className="text-red-600 font-medium">
-                        {txn.type === 'withdrawal' || txn.type === 'fee' || (txn.type === 'adjustment' && txn.amountPaisa < 0)
+                      <td className="font-medium text-red-600">
+                        {['withdrawal', 'fee'].includes(txn.type) || (txn.type === 'adjustment' && txn.amountPaisa < 0)
                           ? formatMoney(Math.abs(txn.amountPaisa || 0))
                           : '—'}
                       </td>
@@ -292,25 +289,18 @@ export default function StatementPage() {
                         {formatMoney(txn.balanceAfterPaisa || 0)}
                       </td>
                       <td>
-                        {(() => {
-                          const badge = getStatusBadge(txn.status);
-                          return <Badge variant={badge.variant}>{badge.label}</Badge>;
-                        })()}
+                        <Badge variant={STATUS_VARIANTS[txn.status] || 'default'}>
+                          {tr(`status.${txn.status}`) || txn.status}
+                        </Badge>
                       </td>
-                      <td className="text-sm text-brand-500 font-mono">{txn.receiptNo || '—'}</td>
+                      <td className="font-mono text-sm text-brand-500">{txn.receiptNo || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            {pagination.pages > 1 && (
-              <Pagination
-                current={pagination.page}
-                total={pagination.pages}
-                onChange={(page) => setPagination(p => ({...p, page}))}
-              />
-            )}
+            <Pagination meta={data?.meta} onPage={setPage} />
           </>
         )}
       </Card>
