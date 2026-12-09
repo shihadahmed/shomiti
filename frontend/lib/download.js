@@ -3,13 +3,17 @@
  * Works around browser restrictions on cross-origin downloads by fetching
  * as a Blob and creating an object URL.
  */
+import { useAuthStore } from './auth';
+
 export async function downloadFile(url, fileName) {
   try {
+    const token = useAuthStore.getState()?.token;
+    const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
     const response = await fetch(url, {
       credentials: 'include',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-      },
+      headers,
     });
 
     if (!response.ok) {
