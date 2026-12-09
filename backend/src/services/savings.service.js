@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import path from 'node:path';
 import Member from '../models/Member.js';
 import SavingsAccount from '../models/SavingsAccount.js';
 import SavingsTransaction from '../models/SavingsTransaction.js';
@@ -13,15 +14,24 @@ import { toPaisa } from '../utils/money.js';
 import {
   ACCOUNT_CODES,
   MEMBER_STATUS,
+  NOTIFICATION_TYPE,
   PAYMENT_METHOD_ACCOUNTS,
   PAYMENT_STATUS,
+  ROLES,
   TRANSACTION_STATUS,
   TRANSACTION_TYPES,
   SAVINGS_TYPES,
+  SAVINGS_TYPE_LABELS,
   SAVINGS_DUE_STATUS,
   BUSINESS_RULES,
 } from '../config/constants.js';
 import { postJournal } from './ledger.service.js';
+import {
+  getSavingsSettings,
+  settingsRules,
+} from './savings-settings.service.js';
+import { notifyMemberUser } from './notification.service.js';
+import { storePaymentSlip, PRIVATE_UPLOAD_ROOT } from '../middleware/upload.js';
 
 const DHAKA_TZ = 'Asia/Dhaka';
 
@@ -34,17 +44,17 @@ function assertObjectId(id, label) {
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Get current time in Asia/Dhaka */
-function nowInDhaka() {
+export function nowInDhaka() {
   return new Date(new Date().toLocaleString('en-US', { timeZone: DHAKA_TZ }));
 }
 
 /** Calculate due date for a savings type and period */
-function calculateDueDate(savingsType, period, referenceDate = nowInDhaka()) {
+function calculateDueDate(savingsType, period, referenceDate = nowInDhaka(), rules = BUSINESS_RULES) {
   const date = new Date(referenceDate);
   if (savingsType === SAVINGS_TYPES.MONTHLY) {
     // period format: "YYYY-MM"
     const [year, month] = period.split('-').map(Number);
-    date.setFullYear(year, month - 1, BUSINESS_RULES.MONTHLY_DUE_DAY);
+    date.setFullYear(year, month - 1, rules.monthlyDueDay ?? BUSINESS_RULES.MONTHLY_DUE_DAY);
     date.setHours(23, 59, 59, 999);
     return date;
   }
@@ -61,41 +71,62 @@ function calculateDueDate(savingsType, period, referenceDate = nowInDhaka()) {
   return date;
 }
 
-/** Calculate late fee (5% of principal) */
-function calculateLateFee(principalPaisa) {
-  return Math.round(principalPaisa * BUSINESS_RULES.LATE_FEE_PERCENT / 100);
+/** Calculate late fee from the configured percentage. */
+function calculateLateFee(principalPaisa, percent = BUSINESS_RULES.LATE_FEE_PERCENT) {
+  return Math.round(principalPaisa * (Number(percent) || 0) / 100);
+}
+
+function savingsTypeLabel(savingsType) {
+  return SAVINGS_TYPE_LABELS[savingsType]?.en || savingsType;
 }
 
 /**
- * Moves every past-due due to `overdue` and recalculates the 5% late fee.
+ * Moves every past-due due to `overdue` and recalculates its late fee.
  * Called before due listings, payment attempts and dashboard aggregation so
  * the rule stays correct even when no background job has run.
  */
-export async function refreshOverdueDues(referenceDate = nowInDhaka()) {
+export async function refreshOverdueDues(referenceDate = nowInDhaka(), { rules, notify = true } = {}) {
+  const effectiveRules = rules || settingsRules(await getSavingsSettings());
   const overdue = await SavingsDue.find({
     status: SAVINGS_DUE_STATUS.DUE,
     dueDate: { $lt: referenceDate },
-  }).select('_id principalPaisa');
+  }).select('_id member dueNo savingsType period principalPaisa lateFeePercent');
 
   if (!overdue.length) return 0;
 
+  const changes = overdue.map((due) => {
+    const lateFeePercent = due.lateFeePercent ?? effectiveRules.lateFeePercent;
+    const lateFeePaisa = calculateLateFee(due.principalPaisa, lateFeePercent);
+    return {
+      due,
+      lateFeePercent,
+      lateFeePaisa,
+      totalDuePaisa: due.principalPaisa + lateFeePaisa,
+    };
+  });
+
   await SavingsDue.bulkWrite(
-    overdue.map((due) => {
-      const lateFeePaisa = calculateLateFee(due.principalPaisa);
-      return {
-        updateOne: {
-          filter: { _id: due._id, status: SAVINGS_DUE_STATUS.DUE },
-          update: {
-            $set: {
-              status: SAVINGS_DUE_STATUS.OVERDUE,
-              lateFeePaisa,
-              totalDuePaisa: due.principalPaisa + lateFeePaisa,
-            },
+    changes.map(({ due, lateFeePercent, lateFeePaisa, totalDuePaisa }) => ({
+      updateOne: {
+        filter: { _id: due._id, status: SAVINGS_DUE_STATUS.DUE },
+        update: {
+          $set: {
+            status: SAVINGS_DUE_STATUS.OVERDUE,
+            lateFeePercent,
+            lateFeePaisa,
+            totalDuePaisa,
           },
         },
-      };
-    }),
+      },
+    })),
   );
+
+  if (notify) {
+    await Promise.allSettled(
+      changes.map(({ due, lateFeePaisa, totalDuePaisa }) =>
+        notifyOverdueDue(due, lateFeePaisa, totalDuePaisa)),
+    );
+  }
 
   return overdue.length;
 }
@@ -113,38 +144,52 @@ function assertValidPeriod(savingsType, period) {
 }
 
 /** Get principal amount for a savings type */
-function getPrincipalForType(savingsType) {
-  if (savingsType === SAVINGS_TYPES.MONTHLY) return BUSINESS_RULES.MONTHLY_PRINCIPAL_PAISA;
-  if (savingsType === SAVINGS_TYPES.HALF_YEARLY) return BUSINESS_RULES.HALF_YEARLY_PRINCIPAL_PAISA;
+function getPrincipalForType(savingsType, rules = BUSINESS_RULES) {
+  if (savingsType === SAVINGS_TYPES.MONTHLY) return rules.monthlyPrincipalPaisa;
+  if (savingsType === SAVINGS_TYPES.HALF_YEARLY) return rules.halfYearlyPrincipalPaisa;
   return 0; // ONE_TIME is variable
 }
 
 /** Generate or get SavingsDue for a member/type/period */
-export async function ensureSavingsDue(memberId, savingsType, period, actor, req, { session } = {}) {
+export async function ensureSavingsDue(
+  memberId,
+  savingsType,
+  period,
+  actor,
+  req,
+  { session, notify = true, rules } = {},
+) {
   const member = await Member.findById(memberId).session(session || null);
   if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
   if (member.status !== MEMBER_STATUS.ACTIVE) {
     throw ApiError.conflict('Only active members can have dues.', 'MEMBER_NOT_ACTIVE');
   }
 
-  const principalPaisa = getPrincipalForType(savingsType);
+  const effectiveRules = rules || settingsRules(await getSavingsSettings());
+  const principalPaisa = getPrincipalForType(savingsType, effectiveRules);
   if (principalPaisa === 0 && savingsType !== SAVINGS_TYPES.ONE_TIME) {
     throw ApiError.badRequest('Invalid savings type for fixed dues.', 'INVALID_SAVINGS_TYPE');
   }
 
-  const dueDate = calculateDueDate(savingsType, period);
-  const lateFeePaisa = nowInDhaka() > dueDate ? calculateLateFee(principalPaisa) : 0;
+  const dueDate = calculateDueDate(savingsType, period, nowInDhaka(), effectiveRules);
+  const isPastDue = nowInDhaka() > dueDate;
+  const lateFeePaisa = isPastDue
+    ? calculateLateFee(principalPaisa, effectiveRules.lateFeePercent)
+    : 0;
   const totalDuePaisa = principalPaisa + lateFeePaisa;
 
   const existing = await SavingsDue.findOne({ member: memberId, savingsType, period }).session(session || null);
   if (existing) {
-    // Update late fee if overdue
+    // Update late fee only for dues that are transitioning to overdue.
     if (existing.status === SAVINGS_DUE_STATUS.DUE && nowInDhaka() > existing.dueDate) {
-      existing.lateFeePaisa = calculateLateFee(existing.principalPaisa);
+      const lateFeePercent = existing.lateFeePercent ?? effectiveRules.lateFeePercent;
+      existing.lateFeePercent = lateFeePercent;
+      existing.lateFeePaisa = calculateLateFee(existing.principalPaisa, lateFeePercent);
       existing.totalDuePaisa = existing.principalPaisa + existing.lateFeePaisa;
       existing.status = SAVINGS_DUE_STATUS.OVERDUE;
       await existing.save({ session: session || null });
     }
+    existing.$locals.wasCreated = false;
     return existing;
   }
 
@@ -159,9 +204,10 @@ export async function ensureSavingsDue(memberId, savingsType, period, actor, req
         period,
         principalPaisa,
         lateFeePaisa,
+        lateFeePercent: effectiveRules.lateFeePercent,
         totalDuePaisa,
         dueDate,
-        status: nowInDhaka() > dueDate ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+        status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
         createdBy: actor._id,
       },
     ],
@@ -178,23 +224,49 @@ export async function ensureSavingsDue(memberId, savingsType, period, actor, req
     session,
   });
 
+  due.$locals.wasCreated = true;
+
+  if (notify && !session) {
+    await notifyDueGenerated(due, actor, req);
+  }
+
   return due;
 }
 
 /** Create SavingsDue for all active members for a given period (batch job) */
-export async function generateDuesForPeriod(savingsType, period, actor, req) {
+export async function generateDuesForPeriod(
+  savingsType,
+  period,
+  actor,
+  req,
+  { notify = true } = {},
+) {
   assertValidPeriod(savingsType, period);
+  const rules = settingsRules(await getSavingsSettings());
   const session = await mongoose.startSession();
+  let created = [];
   try {
-    return await session.withTransaction(async () => {
+    const dues = await session.withTransaction(async () => {
       const members = await Member.find({ status: MEMBER_STATUS.ACTIVE }).session(session);
-      const dues = [];
+      const result = [];
+      created = [];
       for (const member of members) {
-        const due = await ensureSavingsDue(member._id, savingsType, period, actor, req, { session });
-        dues.push(due);
+        const due = await ensureSavingsDue(member._id, savingsType, period, actor, req, {
+          session,
+          notify: false,
+          rules,
+        });
+        result.push(due);
+        if (due.$locals.wasCreated) created.push(due);
       }
-      return dues;
+      return result;
     });
+
+    if (notify && created.length) {
+      await Promise.allSettled(created.map((due) => notifyDueGenerated(due, actor, req)));
+    }
+
+    return dues;
   } finally {
     await session.endSession();
   }
@@ -204,11 +276,19 @@ export async function generateDuesForPeriod(savingsType, period, actor, req) {
 export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey } = {}) {
   if (idempotencyKey) {
     const existing = await Payment.findOne({ idempotencyKey });
-    if (existing) return { payment: existing, duplicate: true };
+    if (existing) {
+      if (actor?.role === ROLES.MEMBER && String(existing.member) !== String(actor.memberId)) {
+        throw ApiError.forbidden('You can only view your own payments.', 'PAYMENT_NOT_OWNED');
+      }
+      return { payment: existing, duplicate: true };
+    }
   }
 
   const due = await SavingsDue.findById(dueId);
   if (!due) throw ApiError.notFound('Savings due not found.', 'DUE_NOT_FOUND');
+  if (actor?.role === ROLES.MEMBER && String(due.member) !== String(actor.memberId)) {
+    throw ApiError.forbidden('You can only pay your own savings dues.', 'DUE_NOT_OWNED');
+  }
   if (due.status === SAVINGS_DUE_STATUS.PAID) {
     throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
   }
@@ -216,9 +296,15 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
     throw ApiError.conflict('This due has been cancelled.', 'DUE_CANCELLED');
   }
 
-  // Recalculate the 5% late fee if the due date has already passed.
+  // Recalculate the late fee if the due date has already passed, keeping the
+  // percentage that was captured when the due was generated.
   if (due.status === SAVINGS_DUE_STATUS.DUE && nowInDhaka() > due.dueDate) {
-    due.lateFeePaisa = calculateLateFee(due.principalPaisa);
+    let lateFeePercent = due.lateFeePercent;
+    if (lateFeePercent === undefined || lateFeePercent === null) {
+      lateFeePercent = settingsRules(await getSavingsSettings()).lateFeePercent;
+    }
+    due.lateFeePercent = lateFeePercent;
+    due.lateFeePaisa = calculateLateFee(due.principalPaisa, lateFeePercent);
     due.totalDuePaisa = due.principalPaisa + due.lateFeePaisa;
     due.status = SAVINGS_DUE_STATUS.OVERDUE;
     await due.save();
@@ -243,6 +329,9 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
 
   const method = payload.method;
   const needsOfflineVerification = method === 'cash' || method === 'bank_transfer';
+  const slip = payload.slipFile
+    ? await storePaymentSlip(payload.slipFile, { memberId: due.member })
+    : null;
 
   const session = await mongoose.startSession();
 
@@ -269,6 +358,9 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
             senderNumber: payload.senderNumber,
             bankName: payload.bankName,
             note: payload.note,
+            slipUrl: slip?.url,
+            slipPublicId: slip?.publicId || undefined,
+            slipMimeType: slip?.mimeType || undefined,
             receiptNo: needsOfflineVerification ? undefined : receiptNo,
             createdBy: actor._id,
             paidAt: needsOfflineVerification ? undefined : nowInDhaka(),
@@ -354,7 +446,12 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
   } catch (error) {
     if (error?.code === 11000 && idempotencyKey) {
       const existing = await Payment.findOne({ idempotencyKey });
-      if (existing) return { payment: existing, duplicate: true };
+      if (existing) {
+        if (actor?.role === ROLES.MEMBER && String(existing.member) !== String(actor.memberId)) {
+          throw ApiError.forbidden('You can only view your own payments.', 'PAYMENT_NOT_OWNED');
+        }
+        return { payment: existing, duplicate: true };
+      }
     }
     throw error;
   } finally {
@@ -453,6 +550,8 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
 
       return pmt;
     });
+
+    await notifyPaymentDecision(payment, actor, req);
 
     return payment;
   } finally {
@@ -566,6 +665,114 @@ export async function getPaymentSlipById(id) {
     .populate('confirmedBy', 'name role');
   if (!payment) throw ApiError.notFound('Payment not found.', 'PAYMENT_NOT_FOUND');
   return payment;
+}
+
+/** Payment detail constrained to the owning member for portal accounts. */
+export async function getPaymentForActor(id, actor) {
+  const payment = await getPaymentSlipById(id);
+  const ownerId = payment.member?._id || payment.member;
+  if (actor?.role === ROLES.MEMBER && String(ownerId) !== String(actor.memberId)) {
+    throw ApiError.forbidden('You can only view your own payments.', 'PAYMENT_NOT_OWNED');
+  }
+  return payment;
+}
+
+/** Member-facing payment history. */
+export async function listMemberPayments(memberId, query = {}) {
+  assertObjectId(memberId, 'member');
+  const { page, limit } = getPagination(query);
+  const skip = (page - 1) * limit;
+  const filter = { member: memberId };
+
+  if (query.status && query.status !== 'all') filter.status = query.status;
+  if (query.method) filter.method = query.method;
+  if (query.search?.trim()) {
+    const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
+    filter.$or = [{ paymentNo: regex }, { receiptNo: regex }, { providerRef: regex }];
+  }
+
+  const [items, total] = await Promise.all([
+    Payment.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('savingsDue', 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status')
+      .populate('transaction', 'txnNo receiptNo status'),
+    Payment.countDocuments(filter),
+  ]);
+
+  return { items, meta: paginationMeta(total, page, limit) };
+}
+
+/**
+ * Offline payment submission (cash/bank transfer). Creates the due on demand
+ * when a member pays ahead of the cron-generated batch, then delegates to the
+ * normal payment pipeline so ledger, audit and notification rules stay unified.
+ */
+export async function createOfflinePayment(payload, actor, req, { idempotencyKey } = {}) {
+  let memberId = payload.memberId;
+  if (actor?.role === ROLES.MEMBER) {
+    if (!actor.memberId) {
+      throw ApiError.forbidden('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
+    }
+    memberId = String(actor.memberId);
+  }
+
+  let dueId = payload.dueId;
+  if (!dueId) {
+    if (!memberId) {
+      throw ApiError.badRequest('Please choose a member for this payment.', 'MEMBER_REQUIRED');
+    }
+    const due = await ensureSavingsDue(
+      memberId,
+      payload.savingsType,
+      payload.period,
+      actor,
+      req,
+      { notify: false },
+    );
+    dueId = due._id;
+  }
+
+  return paySavingsDue(
+    dueId,
+    { ...payload, memberId: undefined },
+    actor,
+    req,
+    { idempotencyKey },
+  );
+}
+
+/** Resolve the stored slip for an authenticated viewer (local file or remote URL). */
+export async function getPaymentSlipFile(id, actor) {
+  const payment = await getPaymentForActor(id, actor);
+  if (!payment.slipUrl) {
+    throw ApiError.notFound('No payment slip was uploaded for this payment.', 'SLIP_NOT_FOUND');
+  }
+
+  if (payment.slipUrl.startsWith('/private-uploads/')) {
+    const relativePath = payment.slipUrl
+      .replace('/private-uploads/', '')
+      .split('/')
+      .join(path.sep);
+    const absolutePath = path.resolve(PRIVATE_UPLOAD_ROOT, relativePath);
+    const rootWithSeparator = `${path.resolve(PRIVATE_UPLOAD_ROOT)}${path.sep}`;
+    if (!absolutePath.startsWith(rootWithSeparator)) {
+      throw ApiError.forbidden('Invalid payment slip path.', 'INVALID_SLIP_PATH');
+    }
+    return {
+      storage: 'local',
+      absolutePath,
+      mimeType: payment.slipMimeType || 'application/octet-stream',
+      fileName: path.basename(absolutePath),
+    };
+  }
+
+  return {
+    storage: 'remote',
+    url: payment.slipUrl,
+    mimeType: payment.slipMimeType || 'application/octet-stream',
+  };
 }
 
 export async function listDues(query = {}) {
@@ -683,7 +890,7 @@ export async function getMemberSavingsDashboard(memberId) {
       { $match: { member: new mongoose.Types.ObjectId(memberId), status: { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] } } },
       { $group: { _id: '$status', count: { $sum: 1 }, total: { $sum: '$totalDuePaisa' } } },
     ]),
-    SavingsTransaction.find({ member: memberId }).sort({ createdAt: -1 }).limit(5).populate('savingsDue', 'dueNo period').populate('account', 'accountNo'),
+    SavingsTransaction.find({ member: memberId }).sort({ createdAt: -1 }).limit(5).populate('savingsDue', 'dueNo period').populate('account', 'accountNo').populate('payment', 'paymentNo receiptNo status'),
     schemeService.getMemberSchemes(memberId),
   ]);
 
@@ -717,6 +924,9 @@ export async function getMemberSavingsDashboard(memberId) {
       status: t.status,
       createdAt: t.createdAt,
       receiptNo: t.receiptNo,
+      paymentId: t.payment?._id || t.payment,
+      paymentStatus: t.payment?.status,
+      paymentNo: t.payment?.paymentNo,
       savingsDue: t.savingsDue,
       account: t.account,
     })),
@@ -813,6 +1023,84 @@ export async function getMemberStatement(memberId, query = {}) {
     },
     meta: paginationMeta(total, page, limit) 
   };
+}
+
+/** Member + statement data used to render the downloadable PDF. */
+export async function getStatementPdfData(memberId, query = {}) {
+  assertObjectId(memberId, 'member');
+  const member = await Member.findById(memberId)
+    .select('code fullName fullNameBn phone email address')
+    .lean();
+  if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+
+  const statement = await getMemberStatement(memberId, { ...query, limit: 10000 });
+  return { member, statement };
+}
+
+/** Notify a member that a new recurring due was generated. */
+async function notifyDueGenerated(due, actor, req) {
+  const typeLabel = savingsTypeLabel(due.savingsType);
+  const dueDate = due.dueDate instanceof Date ? due.dueDate : new Date(due.dueDate);
+  const formattedDate = dueDate.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: DHAKA_TZ,
+  });
+
+  await notifyMemberUser({
+    memberId: due.member,
+    type: NOTIFICATION_TYPE.DUE_GENERATED,
+    title: 'New savings due generated',
+    message: `A ${typeLabel} savings due of ৳${formatMoney(due.totalDuePaisa)} for ${due.period} has been generated. Due date: ${formattedDate}.`,
+    link: '/savings/my/dues',
+    metadata: { dueId: String(due._id), period: due.period, savingsType: due.savingsType },
+    actor: actor?._id,
+    req,
+  });
+}
+
+/** Notify a member that an unpaid due has moved to overdue. */
+async function notifyOverdueDue(due, lateFeePaisa, totalDuePaisa) {
+  const typeLabel = savingsTypeLabel(due.savingsType);
+  await notifyMemberUser({
+    memberId: due.member,
+    type: NOTIFICATION_TYPE.DUE_OVERDUE,
+    title: 'Savings due overdue',
+    message: `Your ${typeLabel} savings due for ${due.period} is overdue. A late fee of ৳${formatMoney(lateFeePaisa)} has been added. Total due: ৳${formatMoney(totalDuePaisa)}.`,
+    link: '/savings/my/dues',
+    metadata: {
+      dueId: String(due._id),
+      period: due.period,
+      savingsType: due.savingsType,
+      lateFeePaisa,
+      totalDuePaisa,
+    },
+  });
+}
+
+/** Notify a member about the final decision on their manual payment slip. */
+async function notifyPaymentDecision(payment, actor, req) {
+  const approved = payment.status === PAYMENT_STATUS.CONFIRMED;
+  const reason = payment.rejectionReason ? ` Reason: ${payment.rejectionReason}` : '';
+  await notifyMemberUser({
+    memberId: payment.member,
+    type: approved
+      ? NOTIFICATION_TYPE.PAYMENT_APPROVED
+      : NOTIFICATION_TYPE.PAYMENT_REJECTED,
+    title: approved ? 'Payment slip approved' : 'Payment slip rejected',
+    message: approved
+      ? `Your payment ${payment.paymentNo} of ৳${formatMoney(payment.amountPaisa)} has been approved. Receipt: ${payment.receiptNo}.`
+      : `Your payment ${payment.paymentNo} of ৳${formatMoney(payment.amountPaisa)} was rejected.${reason}`,
+    link: '/savings/my',
+    metadata: {
+      paymentId: String(payment._id),
+      status: payment.status,
+      receiptNo: payment.receiptNo,
+    },
+    actor: actor?._id,
+    req,
+  });
 }
 
 /** Helper for formatting in service */

@@ -1,6 +1,13 @@
+import { Readable } from 'node:stream';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import ApiError from '../utils/ApiError.js';
+import { PAYMENT_STATUS, ROLES } from '../config/constants.js';
 import * as savingsService from '../services/savings.service.js';
 import * as schemeService from '../services/scheme.service.js';
+import {
+  buildPaymentReceiptPdf,
+  buildMemberStatementPdf,
+} from '../services/receipt.service.js';
 
 export const listDues = asyncHandler(async (req, res) => {
   const result = await savingsService.listDues(req.query);
@@ -23,14 +30,90 @@ export const myDues = asyncHandler(async (req, res) => {
 
 export const getDue = asyncHandler(async (req, res) => {
   const due = await savingsService.getDueById(req.params.id);
-  res.json({ success: true, data: { due } });
+  if (
+    req.user.role === ROLES.MEMBER
+    && String(due.member?._id || due.member) !== String(req.user.memberId)
+  ) {
+    return res.status(403).json({ success: false, message: 'You can only view your own dues.' });
+  }
+  return res.json({ success: true, data: { due } });
+});
+
+export const myPayments = asyncHandler(async (req, res) => {
+  if (!req.user.memberId) {
+    return res.json({
+      success: true,
+      data: { items: [], meta: { total: 0, page: 1, limit: 20, pages: 0 } },
+    });
+  }
+  const result = await savingsService.listMemberPayments(
+    String(req.user.memberId),
+    req.query,
+  );
+  return res.json({ success: true, data: result });
+});
+
+export const submitOfflinePayment = asyncHandler(async (req, res) => {
+  const idempotencyKey = req.get('idempotency-key') || undefined;
+  const result = await savingsService.createOfflinePayment(
+    { ...req.body, slipFile: req.file },
+    req.user,
+    req,
+    { idempotencyKey },
+  );
+
+  res.status(result.duplicate ? 200 : 201).json({
+    success: true,
+    data: result,
+    message: result.duplicate
+      ? 'Payment already submitted.'
+      : 'Payment submitted for verification.',
+  });
+});
+
+export const paymentSlip = asyncHandler(async (req, res) => {
+  const file = await savingsService.getPaymentSlipFile(req.params.id, req.user);
+  const disposition = req.query.download === '1' || req.query.download === 'true'
+    ? 'attachment'
+    : 'inline';
+
+  if (file.storage === 'remote') {
+    const remote = await fetch(file.url);
+    if (!remote.ok || !remote.body) {
+      throw new ApiError(502, 'SLIP_FETCH_FAILED', 'Failed to load the payment slip.');
+    }
+    const remoteType = remote.headers.get('content-type') || '';
+    const contentType = remoteType && !remoteType.includes('application/octet-stream')
+      ? remoteType
+      : file.mimeType;
+    res.setHeader('Content-Type', contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="payment-slip"`,
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    Readable.fromWeb(remote.body).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Type', file.mimeType);
+  res.setHeader(
+    'Content-Disposition',
+    `${disposition}; filename="${encodeURIComponent(file.fileName)}"`,
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(file.absolutePath, (error) => {
+    if (error && !res.headersSent) {
+      res.status(404).json({ success: false, message: 'Payment slip file not found.' });
+    }
+  });
 });
 
 export const payDue = asyncHandler(async (req, res) => {
   const idempotencyKey = req.get('idempotency-key') || undefined;
   const result = await savingsService.paySavingsDue(
     req.params.id,
-    req.body,
+    { ...req.body, slipFile: req.file },
     req.user,
     req,
     { idempotencyKey },
@@ -47,6 +130,22 @@ export const payDue = asyncHandler(async (req, res) => {
     data: result,
     message,
   });
+});
+
+export const paymentReceipt = asyncHandler(async (req, res) => {
+  const payment = await savingsService.getPaymentForActor(req.params.id, req.user);
+  if (payment.status !== PAYMENT_STATUS.CONFIRMED) {
+    throw ApiError.conflict(
+      'A receipt is available after the payment is confirmed.',
+      'PAYMENT_NOT_CONFIRMED',
+    );
+  }
+
+  const buffer = await buildPaymentReceiptPdf(payment);
+  const filename = `receipt-${payment.receiptNo || payment.paymentNo}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(buffer);
 });
 
 export const verifyPayment = asyncHandler(async (req, res) => {
@@ -148,6 +247,23 @@ export const memberStatementExport = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+export const memberStatementPdf = asyncHandler(async (req, res) => {
+  if (!req.user.memberId) {
+    throw ApiError.badRequest('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
+  }
+  const { member, statement } = await savingsService.getStatementPdfData(
+    String(req.user.memberId),
+    req.query,
+  );
+  const buffer = await buildMemberStatementPdf(member, statement, req.query);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="statement-${member.code || member._id}.pdf"`,
+  );
+  res.send(buffer);
+});
+
 export default {
   listDues,
   myDues,
@@ -156,6 +272,10 @@ export default {
   verifyPayment,
   listPaymentSlips,
   paymentSlipDetail,
+  myPayments,
+  submitOfflinePayment,
+  paymentSlip,
+  paymentReceipt,
   generateDues,
   listTransactions,
   myTransactions,
@@ -165,4 +285,5 @@ export default {
   mySchemes,
   memberStatement,
   memberStatementExport,
+  memberStatementPdf,
 };

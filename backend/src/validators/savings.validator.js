@@ -1,5 +1,5 @@
 import { body, param, query } from 'express-validator';
-import { SAVINGS_TYPE_VALUES, SAVINGS_DUE_STATUS_VALUES, PAYMENT_METHOD_VALUES, TRANSACTION_STATUS_VALUES, TRANSACTION_TYPE_VALUES } from '../config/constants.js';
+import { SAVINGS_TYPE_VALUES, SAVINGS_DUE_STATUS_VALUES, PAYMENT_METHOD_VALUES, PAYMENT_STATUS_VALUES, TRANSACTION_STATUS_VALUES, TRANSACTION_TYPE_VALUES } from '../config/constants.js';
 
 export const createTransactionRules = [
   body('memberId').isMongoId().withMessage('validation.identifier'),
@@ -73,3 +73,68 @@ export const listDuesRules = [
 ];
 
 export const dueIdParam = [param('id').isMongoId().withMessage('validation.identifier')];
+
+export const updateSavingsSettingsRules = [
+  body('monthlyPrincipalPaisa')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('validation.amount')
+    .toInt(),
+  body('halfYearlyPrincipalPaisa')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('validation.amount')
+    .toInt(),
+  body('monthlyDueDay')
+    .optional()
+    .isInt({ min: 1, max: 28 })
+    .withMessage('validation.range')
+    .toInt(),
+  body('lateFeePercent')
+    .optional()
+    .isFloat({ min: 0, max: 100 })
+    .withMessage('validation.range')
+    .toFloat(),
+  body().custom((_value, { req }) => {
+    const fields = [
+      'monthlyPrincipalPaisa',
+      'halfYearlyPrincipalPaisa',
+      'monthlyDueDay',
+      'lateFeePercent',
+    ];
+    if (!fields.some((field) => req.body[field] !== undefined)) {
+      throw new Error('validation.required');
+    }
+    return true;
+  }),
+];
+
+export const listMemberPaymentsRules = [
+  query('page').optional().isInt({ min: 1 }).toInt(),
+  query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
+  query('status').optional().isIn(PAYMENT_STATUS_VALUES).withMessage('validation.enum'),
+  query('method').optional().isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
+  query('search').optional().trim(),
+];
+
+export const createOfflinePaymentRules = [  body('dueId').optional({ values: 'falsy' }).isMongoId().withMessage('validation.identifier'),
+  body('memberId').optional({ values: 'falsy' }).isMongoId().withMessage('validation.identifier'),
+  body('savingsType').optional({ values: 'falsy' }).isIn(SAVINGS_TYPE_VALUES).withMessage('validation.enum'),
+  body('period').optional({ values: 'falsy' }).trim().isLength({ min: 1, max: 20 }),
+  body('amount').custom((value) => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('validation.amount');
+    if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('validation.amountFormat');
+    return true;
+  }),
+  body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
+  body('providerRef').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('senderNumber').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
+  body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
+  body().custom((_value, { req }) => {
+    if (req.body.dueId) return true;
+    if (req.body.savingsType && req.body.period) return true;
+    throw new Error('validation.required');
+  }),
+];

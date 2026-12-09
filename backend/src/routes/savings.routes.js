@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { requireRoles, requireStaff } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
+import { uploadSlipSingle } from '../middleware/upload.js';
 import { ROLES } from '../config/constants.js';
 import {
   listTransactionRules,
@@ -11,8 +12,12 @@ import {
   listDuesRules,
   dueIdParam,
   generateDuesRules,
+  updateSavingsSettingsRules,
+  createOfflinePaymentRules,
+  listMemberPaymentsRules,
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
+import * as settingsController from '../controllers/savings-settings.controller.js';
 
 const router = Router();
 
@@ -23,20 +28,68 @@ router.get('/my', savingsController.mySavingsDashboard);
 router.get('/my/dues', savingsController.myDues);
 router.get('/my/transactions', savingsController.myTransactions);
 router.get('/my/schemes', savingsController.mySchemes);
+router.get(
+  '/my/payments',
+  listMemberPaymentsRules,
+  validate,
+  savingsController.myPayments,
+);
 
-// Staff endpoints below
-router.use(requireStaff);
-
-// Dues management
-router.get('/dues', listDuesRules, validate, savingsController.listDues);
-router.get('/dues/:id', dueIdParam, validate, savingsController.getDue);
+// Payment submission (members may pay their own dues, staff may pay any)
 router.post(
   '/dues/:id/pay',
-  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
+  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER, ROLES.MEMBER),
+  uploadSlipSingle('slip'),
   paySavingsDueRules,
   validate,
   savingsController.payDue,
 );
+router.post(
+  '/payments/offline',
+  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER, ROLES.MEMBER),
+  uploadSlipSingle('slip'),
+  createOfflinePaymentRules,
+  validate,
+  savingsController.submitOfflinePayment,
+);
+router.get(
+  '/payments/:id/slip',
+  dueIdParam,
+  validate,
+  savingsController.paymentSlip,
+);
+router.get(
+  '/payments/:id/receipt',
+  dueIdParam,
+  validate,
+  savingsController.paymentReceipt,
+);
+
+// Member statement
+router.get('/statement', savingsController.memberStatement);
+router.get('/statement/pdf', savingsController.memberStatementPdf);
+router.get('/statement/export', savingsController.memberStatementExport);
+
+// Staff endpoints below
+router.use(requireStaff);
+
+// Savings configuration
+router.get(
+  '/settings',
+  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
+  settingsController.getSettings,
+);
+router.patch(
+  '/settings',
+  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
+  updateSavingsSettingsRules,
+  validate,
+  settingsController.updateSettings,
+);
+
+// Dues management
+router.get('/dues', listDuesRules, validate, savingsController.listDues);
+router.get('/dues/:id', dueIdParam, validate, savingsController.getDue);
 router.post(
   '/dues/generate',
   requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
@@ -65,9 +118,5 @@ router.get(
   savingsController.transactionDetail,
 );
 router.get('/members/:memberId/accounts', savingsController.memberAccounts);
-
-// Member statement
-router.get('/statement', savingsController.memberStatement);
-router.get('/statement/export', savingsController.memberStatementExport);
 
 export default router;
