@@ -57,6 +57,48 @@ export async function findUsersWithPermission(permission, { excludeUserId } = {}
   return User.find(filter).select('name email phone role').lean();
 }
 
+/** Resolves the active portal login linked to a member record. */
+export async function findMemberUser(memberId) {
+  if (!memberId) return null;
+  return User.findOne({ memberId, isActive: true }).select('_id name email language').lean();
+}
+
+/**
+ * Sends an in-app notification to the portal user linked to a member.
+ * Missing portal accounts are a no-op so payment processing never fails.
+ */
+export async function notifyMemberUser({
+  memberId,
+  type,
+  title,
+  message,
+  link,
+  metadata,
+  actor,
+  req,
+  session,
+}) {
+  const user = await findMemberUser(memberId);
+  if (!user) return null;
+
+  try {
+    return await createNotification({
+      userId: user._id,
+      type,
+      title,
+      message,
+      link,
+      metadata,
+      actor,
+      req,
+      session,
+    });
+  } catch (error) {
+    console.error('[notification] failed to notify member user:', error.message);
+    return null;
+  }
+}
+
 /** Creates the same in-app notification for every active permission holder. */
 export async function notifyPermissionHolders({
   permission,
@@ -173,5 +215,7 @@ export default {
   markNotificationRead,
   markAllNotificationsRead,
   findUsersWithPermission,
+  findMemberUser,
+  notifyMemberUser,
   notifyPermissionHolders,
 };
