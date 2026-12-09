@@ -5,7 +5,6 @@ import { initializeDefaultRoles } from './services/role.service.js';
 import User from './models/User.js';
 import SavingsScheme from './models/SavingsScheme.js';
 import { ensureChartOfAccounts } from './services/ledger.service.js';
-import { startSavingsJobs, stopSavingsJobs } from './jobs/savings.jobs.js';
 import { hashPassword } from './utils/password.js';
 import { ROLES, BUSINESS_RULES, SAVINGS_TYPES } from './config/constants.js';
 
@@ -116,7 +115,6 @@ async function start() {
       console.info(`[SERVER]: SHOPNONIR SOMOBAI SOMITEE API listening on http://localhost:${config.port}`);
       console.info('═'.repeat(60));
     });
-    startSavingsJobs();
   } catch (error) {
     console.error('[server] failed to start:', error.message);
     process.exit(1);
@@ -125,7 +123,6 @@ async function start() {
 
 async function shutdown(signal) {
   console.info(`[server] ${signal} received, shutting down...`);
-  stopSavingsJobs();
   if (server) {
     await new Promise((resolve) => server.close(resolve));
   }

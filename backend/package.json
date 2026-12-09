@@ -32,7 +32,6 @@
     "mongoose": "^9.11.2",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
-    "node-cron": "^4.6.0",
     "nodemailer": "^10.2.1",
     "pdfkit": "^0.21.0"
   },
