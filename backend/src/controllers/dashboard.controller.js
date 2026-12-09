@@ -6,7 +6,7 @@ import ApiError from '../utils/ApiError.js';
  * Get dashboard metrics for admin dashboard
  */
 export const getDashboard = asyncHandler(async (req, res) => {
-  const metrics = await dashboardService.getDashboardMetrics();
+  const metrics = await dashboardService.getDashboardMetrics(req.user, req);
   res.json({ success: true, data: metrics });
 });
 
@@ -33,7 +33,7 @@ export const getPendingApprovals = asyncHandler(async (req, res) => {
  */
 export const getOverdueMembers = asyncHandler(async (req, res) => {
   const limit = parseInt(req.query.limit) || 10;
-  const members = await dashboardService.getOverdueMembers(limit);
+  const members = await dashboardService.getOverdueMembers(limit, req.user, req);
   res.json({ success: true, data: members });
 });
 
@@ -53,7 +53,7 @@ export const getMemberDashboard = asyncHandler(async (req, res) => {
   if (!memberId) {
     throw ApiError.forbidden('No member record linked to this account.', 'MEMBER_NOT_LINKED');
   }
-  const data = await dashboardService.getMemberDashboard(memberId);
+  const data = await dashboardService.getMemberDashboard(memberId, req.user, req);
   res.json({ success: true, data });
 });
 
