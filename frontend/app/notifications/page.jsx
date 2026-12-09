@@ -18,6 +18,10 @@ const NOTIFICATION_ICONS = {
   kyc_review_requested: 'clipboard-check',
   account_approved: 'check-circle',
   account_rejected: 'alert-circle',
+  due_generated: 'wallet',
+  due_overdue: 'alert',
+  payment_approved: 'check-circle',
+  payment_rejected: 'alert-circle',
   system: 'bell',
 };
 
