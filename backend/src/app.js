@@ -11,6 +11,7 @@ import routes from './routes/index.js';
 import { requireCustomHeader } from './middleware/csrf.js';
 import { globalLimiter } from './middleware/rateLimit.js';
 import { notFound, errorHandler } from './middleware/error.js';
+import { PUBLIC_UPLOAD_ROOT } from './middleware/upload.js';
 import ApiError from './utils/ApiError.js';
 
 const app = express();
@@ -106,6 +107,13 @@ if (config.nodeEnv !== 'test') {
   });
 }
 
+app.use('/api/uploads', express.static(PUBLIC_UPLOAD_ROOT, {
+  fallthrough: true,
+  maxAge: config.isProduction ? '7d' : 0,
+  setHeaders(res) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  },
+}));
 app.use('/api', globalLimiter, requireCustomHeader, routes);
 app.use('/api', notFound);
 
