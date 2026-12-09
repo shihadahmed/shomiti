@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
 import { useApi } from '@/lib/useApi';
+import { downloadFile } from '@/lib/download';
 import AppShell from '@/components/layout/AppShell';
+import { toast } from 'react-toastify';
 import {
   Icon,
   PageHeader,
@@ -260,6 +262,7 @@ export default function MySavingsPage() {
                     <th scope="col" className="px-4 py-3">{tr('savings.method')}</th>
                     <th scope="col" className="px-4 py-3">{tr('savings.status')}</th>
                     <th scope="col" className="px-5 py-3">{tr('savings.due')}</th>
+                    <th scope="col" className="px-5 py-3 text-right">{tr('common.actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-100/80 bg-white">
@@ -281,18 +284,40 @@ export default function MySavingsPage() {
                             {isCredit ? '+' : '-'}{formatMoney(txn.amountPaisa || 0)}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-brand-600 capitalize">{txn.method}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-brand-600 capitalize">{tr(`method.${txn.method}`) || '—'}</td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                             txn.status === 'posted' ? 'bg-emerald-50 text-emerald-700' :
                             txn.status === 'pending_approval' ? 'bg-amber-50 text-amber-700' :
                             'bg-rose-50 text-rose-700'
                           }`}>
-                            {tr(`txn.${txn.status}`)}
+                            {tr(`status.${txn.status}`)}
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-5 py-3 text-xs text-brand-500">
                           {txn.savingsDue ? txn.savingsDue.dueNo : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3 text-right">
+                          {txn.paymentId && txn.paymentStatus === 'confirmed' && (
+                            <button
+                              type="button"
+                              className="btn-icon h-8 w-8 text-emerald-600 hover:bg-emerald-50"
+                              title={tr('payments.downloadReceipt')}
+                              aria-label={tr('payments.downloadReceipt')}
+                              onClick={async () => {
+                                try {
+                                  await downloadFile(
+                                    `/api/savings/payments/${txn.paymentId}/receipt`,
+                                    `receipt-${txn.receiptNo || txn.paymentNo}.pdf`,
+                                  );
+                                } catch {
+                                  toast.error(tr('payments.downloadFailed'));
+                                }
+                              }}
+                            >
+                              <Icon name="download" className="h-4 w-4" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

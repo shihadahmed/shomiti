@@ -5,6 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useLang } from '@/lib/useLang';
 import { useAuthStore } from '@/lib/auth';
 import { useApi } from '@/lib/useApi';
+import { downloadFile } from '@/lib/download';
+import { toast } from 'react-toastify';
 import AppShell from '@/components/layout/AppShell';
 import MemberAccessModal from '@/components/members/MemberAccessModal';
 import MemberProfileView from '@/components/members/MemberProfileView';
@@ -165,20 +167,66 @@ export default function MemberProfilePage() {
           <thead className="bg-[#FAF7F2] text-[11px] font-bold uppercase tracking-wider text-brand-600">
             <tr>
               <th scope="col" className="px-5 py-3.5">{tr('common.date')}</th>
-              <th scope="col" className="px-4 py-3.5">{tr('members.transactionType')}</th>
+              <th scope="col" className="px-4 py-3.5">{tr('payments.slipNo')}</th>
+              <th scope="col" className="px-4 py-3.5">{tr('savings.type')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.amount')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('members.method')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.status')}</th>
+              <th scope="col" className="px-5 py-3.5 text-right">{tr('common.actions')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-brand-100/80 bg-white">
             {payments.map((payment) => (
               <tr key={payment._id} className="hover:bg-brand-50/40">
-                <td className="whitespace-nowrap px-5 py-3.5 text-xs text-brand-600">{formatDate(payment.date)}</td>
-                <td className="px-4 py-3.5 text-sm font-medium text-brand-900">{payment.type}</td>
-                <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-emerald-700">{formatMoney(payment.amount)}</td>
-                <td className="px-4 py-3.5 text-xs text-brand-700">{payment.method}</td>
+                <td className="whitespace-nowrap px-5 py-3.5 text-xs text-brand-600">{formatDate(payment.createdAt)}</td>
+                <td className="px-4 py-3.5 font-mono text-xs font-semibold text-brand-900">{payment.paymentNo || '—'}</td>
+                <td className="px-4 py-3.5 text-sm font-medium text-brand-900">
+                  {payment.savingsDue?.savingsType ? tr(`savings.${payment.savingsDue.savingsType}`) : '—'}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-emerald-700">{formatMoney(payment.amountPaisa)}</td>
+                <td className="px-4 py-3.5 text-xs text-brand-700">{tr(`method.${payment.method}`)}</td>
                 <td className="px-4 py-3.5"><StatusBadge status={payment.status} /></td>
+                <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                  <div className="flex items-center justify-end gap-1">
+                    {payment.slipUrl && (
+                      <button
+                        type="button"
+                        className="btn-icon h-8 w-8 text-brand-500 hover:bg-brand-100"
+                        title={tr('payments.downloadSlip')}
+                        aria-label={tr('payments.downloadSlip')}
+                        onClick={async () => {
+                          try {
+                            await downloadFile(`/api/savings/payments/${payment._id}/slip`, `slip-${payment.paymentNo}.pdf`);
+                          } catch {
+                            toast.error(tr('payments.downloadFailed'));
+                          }
+                        }}
+                      >
+                        <Icon name="fileText" className="h-4 w-4" />
+                      </button>
+                    )}
+                    {payment.status === 'confirmed' && (
+                      <button
+                        type="button"
+                        className="btn-icon h-8 w-8 text-emerald-600 hover:bg-emerald-50"
+                        title={tr('payments.downloadReceipt')}
+                        aria-label={tr('payments.downloadReceipt')}
+                        onClick={async () => {
+                          try {
+                            await downloadFile(
+                              `/api/savings/payments/${payment._id}/receipt`,
+                              `receipt-${payment.receiptNo || payment.paymentNo}.pdf`,
+                            );
+                          } catch {
+                            toast.error(tr('payments.downloadFailed'));
+                          }
+                        }}
+                      >
+                        <Icon name="download" className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
