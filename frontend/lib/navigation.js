@@ -31,6 +31,13 @@ const NAV_SECTIONS = [
         roles: ['super_admin', 'treasurer', 'general_secretary'],
       },
       {
+        href: '/savings/config',
+        label: 'nav.savingsConfig',
+        defaultTitle: 'Savings Configuration',
+        icon: 'settings',
+        roles: ['super_admin', 'treasurer'],
+      },
+      {
         href: '/savings/my',
         label: 'savings.myTitle',
         defaultTitle: 'My Savings',
