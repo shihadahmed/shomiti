@@ -63,6 +63,10 @@ export const NOTIFICATION_TYPE = Object.freeze({
   KYC_REVIEW_REQUESTED: 'kyc_review_requested',
   ACCOUNT_APPROVED: 'account_approved',
   ACCOUNT_REJECTED: 'account_rejected',
+  DUE_GENERATED: 'due_generated',
+  DUE_OVERDUE: 'due_overdue',
+  PAYMENT_APPROVED: 'payment_approved',
+  PAYMENT_REJECTED: 'payment_rejected',
   SYSTEM: 'system',
 });
 
