@@ -1,0 +1,243 @@
+import './helpers/test-env.js';
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert';
+import mongoose from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import User from '../src/models/User.js';
+import Member from '../src/models/Member.js';
+import SavingsDue from '../src/models/SavingsDue.js';
+import Notification from '../src/models/Notification.js';
+import AuditLog from '../src/models/AuditLog.js';
+import SavingsSettings from '../src/models/SavingsSettings.js';
+import {
+  getSavingsSettings,
+  updateSavingsSettings,
+} from '../src/services/savings-settings.service.js';
+import {
+  ensureSavingsDue,
+  generateDuesForPeriod,
+  refreshOverdueDues,
+} from '../src/services/savings.service.js';
+import { hashPassword } from '../src/utils/password.js';
+
+let mongoServer;
+let admin;
+
+const baseMember = (overrides = {}) => ({
+  code: `SNN-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+  fullName: 'Settings Test Member',
+  nid: String(Date.now()) + Math.floor(Math.random() * 1000),
+  phone: `017${String(Math.floor(Math.random() * 100000000)).padStart(8, '0')}`,
+  status: 'active',
+  ...overrides,
+});
+
+before(async () => {
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: 'wiredTiger' },
+  });
+  await mongoose.connect(mongoServer.getUri());
+
+  admin = await User.create({
+    name: 'Settings Admin',
+    email: 'settings.admin@test.local',
+    phone: '01700000999',
+    role: 'super_admin',
+    passwordHash: await hashPassword('Admin@12345'),
+    isActive: true,
+    status: 'active',
+  });
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongoServer.stop();
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    SavingsSettings.deleteMany({}),
+    SavingsDue.deleteMany({}),
+    Notification.deleteMany({}),
+    AuditLog.deleteMany({}),
+    Member.deleteMany({}),
+  ]);
+});
+
+describe('savings settings', () => {
+  test('returns the seeded defaults when no settings exist', async () => {
+    const settings = await getSavingsSettings();
+
+    assert.equal(settings.monthlyPrincipalPaisa, 1000000);
+    assert.equal(settings.halfYearlyPrincipalPaisa, 5000000);
+    assert.equal(settings.monthlyDueDay, 20);
+    assert.equal(settings.lateFeePercent, 5);
+  });
+
+  test('updates settings and writes an audit entry with before/after values', async () => {
+    const updated = await updateSavingsSettings(
+      {
+        monthlyPrincipalPaisa: 1200000,
+        halfYearlyPrincipalPaisa: 6000000,
+        monthlyDueDay: 25,
+        lateFeePercent: 7.5,
+      },
+      admin,
+      null,
+    );
+
+    assert.equal(updated.monthlyPrincipalPaisa, 1200000);
+    assert.equal(updated.monthlyDueDay, 25);
+    assert.equal(updated.lateFeePercent, 7.5);
+
+    const audit = await AuditLog.findOne({ action: 'savings_settings.updated' }).lean();
+    assert.ok(audit, 'expected a settings audit entry');
+    assert.equal(audit.before.monthlyPrincipalPaisa, 1000000);
+    assert.equal(audit.before.monthlyDueDay, 20);
+    assert.equal(audit.after.monthlyPrincipalPaisa, 1200000);
+    assert.equal(audit.after.monthlyDueDay, 25);
+  });
+
+  test('rejects an invalid due day', async () => {
+    await assert.rejects(
+      () => updateSavingsSettings({ monthlyDueDay: 31 }, admin, null),
+      /due day/i,
+    );
+  });
+
+  test('new dues use the configured due day and principal', async () => {
+    await updateSavingsSettings(
+      { monthlyPrincipalPaisa: 1100000, monthlyDueDay: 25 },
+      admin,
+      null,
+    );
+    const member = await Member.create(baseMember());
+
+    const due = await ensureSavingsDue(member._id, 'monthly', '2030-01', admin, null, {
+      notify: false,
+    });
+
+    assert.equal(due.principalPaisa, 1100000);
+    assert.equal(due.dueDate.getDate(), 25);
+    assert.equal(due.lateFeePercent, 5);
+  });
+
+  test('only future dues use the new late fee percentage', async () => {
+    const member = await Member.create(baseMember());
+
+    const legacy = await SavingsDue.create({
+      dueNo: `DUE-LEGACY-${Date.now()}`,
+      member: member._id,
+      savingsType: 'monthly',
+      period: '2020-01',
+      principalPaisa: 1000000,
+      lateFeePaisa: 0,
+      totalDuePaisa: 1000000,
+      lateFeePercent: 5,
+      dueDate: new Date('2020-01-20T23:59:59.999Z'),
+      status: 'due',
+      createdBy: admin._id,
+    });
+
+    await updateSavingsSettings({ lateFeePercent: 10 }, admin, null);
+
+    const fresh = await ensureSavingsDue(member._id, 'monthly', '2020-02', admin, null, {
+      notify: false,
+    });
+
+    assert.equal(fresh.lateFeePercent, 10);
+    assert.equal(fresh.lateFeePaisa, 100000);
+
+    await refreshOverdueDues(new Date('2030-01-01T00:00:00.000Z'), { notify: false });
+
+    const rereadLegacy = await SavingsDue.findById(legacy._id).lean();
+    const rereadFresh = await SavingsDue.findById(fresh._id).lean();
+    assert.equal(rereadLegacy.status, 'overdue');
+    assert.equal(rereadLegacy.lateFeePaisa, 50000);
+    assert.equal(rereadFresh.lateFeePaisa, 100000);
+  });
+});
+
+describe('due generation', () => {
+  test('generates one due per active member and is idempotent', async () => {
+    const activeA = await Member.create(baseMember());
+    const activeB = await Member.create(baseMember());
+    await Member.create(baseMember({ status: 'inactive' }));
+
+    const first = await generateDuesForPeriod('monthly', '2030-02', admin, null, {
+      notify: false,
+    });
+    const second = await generateDuesForPeriod('monthly', '2030-02', admin, null, {
+      notify: false,
+    });
+
+    assert.equal(first.length, 2);
+    assert.equal(second.length, 2);
+    assert.equal(await SavingsDue.countDocuments({ period: '2030-02' }), 2);
+    const members = await SavingsDue.find({ period: '2030-02' }).distinct('member');
+    assert.deepEqual(
+      members.map(String).sort(),
+      [String(activeA._id), String(activeB._id)].sort(),
+    );
+  });
+
+  test('notifies linked member users when a due is generated', async () => {
+    const member = await Member.create(baseMember());
+    await User.create({
+      name: 'Linked Member',
+      email: 'linked.member@test.local',
+      phone: '01711112222',
+      role: 'member',
+      passwordHash: await hashPassword('Member@12345'),
+      isActive: true,
+      status: 'active',
+      memberId: member._id,
+    });
+
+    await generateDuesForPeriod('monthly', '2030-03', admin, null, { notify: true });
+
+    const notification = await Notification.findOne({
+      type: 'due_generated',
+      user: { $exists: true },
+    }).lean();
+    assert.ok(notification, 'expected a due_generated notification');
+    assert.match(notification.message, /2030-03/);
+  });
+
+  test('notifies when a due becomes overdue with the late fee', async () => {
+    const member = await Member.create(baseMember());
+    const linked = await User.create({
+      name: 'Overdue Member',
+      email: 'overdue.member@test.local',
+      phone: '01711113333',
+      role: 'member',
+      passwordHash: await hashPassword('Member@12345'),
+      isActive: true,
+      status: 'active',
+      memberId: member._id,
+    });
+
+    await SavingsDue.create({
+      dueNo: `DUE-OVERDUE-${Date.now()}`,
+      member: member._id,
+      savingsType: 'monthly',
+      period: '2020-03',
+      principalPaisa: 1000000,
+      lateFeePaisa: 0,
+      totalDuePaisa: 1000000,
+      lateFeePercent: 5,
+      dueDate: new Date('2020-03-20T23:59:59.999Z'),
+      status: 'due',
+      createdBy: admin._id,
+    });
+
+    await refreshOverdueDues(new Date('2030-01-01T00:00:00.000Z'), { notify: true });
+
+    const notification = await Notification.findOne({
+      type: 'due_overdue',
+      user: linked._id,
+    }).lean();
+    assert.ok(notification, 'expected an overdue notification');
+    assert.match(notification.message, /50,000|50000|late fee/i);
+  });
+});
