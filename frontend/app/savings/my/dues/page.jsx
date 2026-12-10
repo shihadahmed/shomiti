@@ -456,9 +456,8 @@ export default function MyDuesPage() {
                     ))}
                   </tbody>
                 </table>
-               </div>
-               {/* <Pagination meta={meta} onPage={setPage} /> */}
-             </div>
+                </div>
+              </div>
            </div>
          </div>
        )}
