@@ -456,12 +456,12 @@ export default function MyDuesPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
-              {/* <Pagination meta={meta} onPage={setPage} /> */}
-            </div>
-          </div>
-        <div>
-      )}
+               </div>
+               {/* <Pagination meta={meta} onPage={setPage} /> */}
+             </div>
+           </div>
+         </div>
+       )}
 
       <Modal isOpen={showPayModal} onClose={closePayModal} title={payingDue?.kind === 'monthly' ? tr('savings.payMonthTitle', { period: payingDue.period }) : tr('savings.payTitle')} size="md">
         <form onSubmit={handlePay} className="space-y-4">
