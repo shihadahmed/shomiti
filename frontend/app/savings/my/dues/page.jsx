@@ -291,65 +291,9 @@ export default function MyDuesPage() {
                 </tbody>
               </table>
             </div>
-            {monthlyPeriods.length > 0 ? (
-              <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-xs">
-                <h3 className="font-semibold text-amber-900 mb-3">{tr('savings.unpaidMonths')}</h3>
-                <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-amber-200/50 text-sm">
-                    <thead className="bg-amber-100/50">
-                      <tr>
-                        <th className="th px-3 py-2">{tr('savings.period')}</th>
-                        <th className="th px-3 py-2 text-right">{tr('savings.principal')}</th>
-                        <th className="th px-3 py-2 text-right">{tr('savings.lateFee')}</th>
-                        <th className="th px-3 py-2 text-right">{tr('savings.totalDue')}</th>
-                        <th className="th px-3 py-2">{tr('savings.dueDate')}</th>
-                        <th className="th px-3 py-2">{tr('savings.status')}</th>
-                        <th className="th px-3 py-2">{tr('savings.currentMonth')}</th>
-                        <th className="th px-3 py-2 text-right">{tr('members.actions')}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-amber-200/50">
-                      {monthlyPeriods.map((period) => (
-                        <tr key={period.period} className="hover:bg-amber-50/50">
-                          <td className="px-3 py-2 text-xs text-amber-900 font-mono">{period.period}</td>
-                          <td className="px-3 py-2 text-right font-mono">{formatMoney(period.principalPaisa)}</td>
-                          <td className="px-3 py-2 text-right font-mono text-rose-600">{formatMoney(period.lateFeePaisa)}</td>
-                          <td className="px-3 py-2 text-right font-mono font-bold text-amber-900">{formatMoney(period.totalPaisa)}</td>
-                          <td className="px-3 py-2 text-xs text-amber-700">{formatDate(period.dueDate)}</td>
-                          <td className="px-3 py-2">
-                            <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold ${
-                              period.status === 'overdue' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                            }`}>
-                              {period.isCurrentPeriod && (
-                                <span className="mr-1">{tr('savings.currentMonth')}</span>
-                              )}
-                              {tr(`savings.${period.status}`)}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && (
-                              <button
-                                type="button"
-                                className="btn-primary text-xs px-3 py-1.5"
-                                onClick={() => openPay({ ...period, kind: 'monthly', dueNo: period.period, totalDuePaisa: period.totalPaisa })}
-                              >
-                                {tr('savings.pay')}
-                              </button>
-                            )}
-                            {(period.status === 'due' || period.status === 'overdue') && period.pendingPayment && (
-                              <span className="text-xs text-amber-600">{tr('savings.pendingReview')}</span>
-                            )}
-                            {period.status === 'paid' && (
-                              <span className="text-xs text-emerald-600">{tr('savings.monthlyPaid')}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : null}
+          </div>
+        )}
+      </div>
 
       <div className="mb-6 rounded-2xl border border-brand-200/80 bg-white p-4 shadow-xs">
         <form onSubmit={handleSearch} className="space-y-3">
@@ -456,11 +400,11 @@ export default function MyDuesPage() {
                     ))}
                   </tbody>
                 </table>
-                </div>
               </div>
-           </div>
-         </div>
-       )}
+            </div>
+          )}
+        </div>
+      )}
 
       <Modal isOpen={showPayModal} onClose={closePayModal} title={payingDue?.kind === 'monthly' ? tr('savings.payMonthTitle', { period: payingDue.period }) : tr('savings.payTitle')} size="md">
         <form onSubmit={handlePay} className="space-y-4">
