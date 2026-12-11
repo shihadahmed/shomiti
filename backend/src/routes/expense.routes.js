@@ -52,4 +52,11 @@ router.post(
   expenseController.reject,
 );
 
+router.get(
+  '/:id/voucher',
+  expenseIdParam,
+  validate,
+  expenseController.downloadVoucher,
+);
+
 export default router;

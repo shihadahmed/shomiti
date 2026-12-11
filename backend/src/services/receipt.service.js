@@ -284,7 +284,57 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
   return done;
 }
 
+export async function buildExpenseVoucherPdf(expense) {
+  const doc = new PDFDocument({ size: 'A4', margin: 50 });
+  const done = collectPdf(doc);
+
+  drawHeader(doc, 'EXPENSE VOUCHER', `Voucher No: ${expense.expenseNo}`);
+
+  fieldGrid(doc, [
+    { label: 'Voucher No', value: expense.expenseNo },
+    { label: 'Date', value: formatDate(expense.expenseDate) },
+    { label: 'Title', value: expense.title },
+  ]);
+
+  fieldGrid(doc, [
+    { label: 'Category', value: expense.category },
+    { label: 'Amount', value: money(expense.amountPaisa) },
+    { label: 'Payment Method', value: METHOD_LABELS[expense.paymentMethod] || expense.paymentMethod },
+  ]);
+
+  fieldGrid(doc, [
+    { label: 'Paid To', value: expense.payee || '-' },
+    { label: 'Voucher Ref', value: expense.voucherNo || '-' },
+    { label: 'Status', value: String(expense.status || '').toUpperCase() },
+  ]);
+
+  if (expense.description) {
+    doc.moveDown(0.5);
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text('DESCRIPTION');
+    doc.fillColor(INK).font('Helvetica').fontSize(10).text(expense.description, { width: 495 });
+  }
+
+  if (expense.approvals?.length) {
+    doc.moveDown(1);
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12).text('Approval Chain');
+    doc.moveDown(0.5);
+    
+    expense.approvals.forEach((a) => {
+      const approvalLine = `${a.role}: ${a.decision} by ${a.user?.name || 'Unknown'} at ${formatDate(a.at)}`;
+      doc.fillColor(INK).font('Helvetica').fontSize(9).text(approvalLine);
+      if (a.comment) {
+        doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(`  Comment: ${a.comment}`, { width: 495, indent: 20 });
+      }
+      doc.moveDown(0.3);
+    });
+  }
+
+  drawFooter(doc);
+  return done;
+}
+
 export default {
   buildPaymentReceiptPdf,
   buildMemberStatementPdf,
+  buildExpenseVoucherPdf,
 };

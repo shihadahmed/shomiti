@@ -1,5 +1,7 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import * as expenseService from '../services/expense.service.js';
+import { buildExpenseVoucherPdf } from '../services/receipt.service.js';
+import { EXPENSE_STATUS } from '../config/constants.js';
 
 export const list = asyncHandler(async (req, res) => {
   const result = await expenseService.listExpenses({
@@ -62,4 +64,15 @@ export const categories = asyncHandler(async (_req, res) => {
   res.json({ success: true, data: { items } });
 });
 
-export default { list, create, detail, submit, approve, reject, pendingForMe, categories };
+export const downloadVoucher = asyncHandler(async (req, res) => {
+  const expense = await expenseService.getExpenseById(req.params.id);
+  if (expense.status !== EXPENSE_STATUS.APPROVED) {
+    throw ApiError.conflict('Voucher available only after full approval.', 'EXPENSE_NOT_APPROVED');
+  }
+  const buffer = await buildExpenseVoucherPdf(expense);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="voucher-${expense.expenseNo}.pdf"`);
+  res.send(buffer);
+});
+
+export default { list, create, detail, submit, approve, reject, pendingForMe, categories, downloadVoucher };
