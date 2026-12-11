@@ -108,12 +108,20 @@ export const updateSavingsSettingsRules = [
     .isFloat({ min: 0, max: 100 })
     .withMessage('validation.range')
     .toFloat(),
+  body('savingsStartPeriod')
+    .optional({ nullable: true })
+    .custom((value) => {
+      if (value === null || value === '') return true;
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(value))) throw new Error('validation.pattern');
+      return true;
+    }),
   body().custom((_value, { req }) => {
     const fields = [
       'monthlyPrincipalPaisa',
       'halfYearlyPrincipalPaisa',
       'monthlyDueDay',
       'lateFeePercent',
+      'savingsStartPeriod',
     ];
     if (!fields.some((field) => req.body[field] !== undefined)) {
       throw new Error('validation.required');

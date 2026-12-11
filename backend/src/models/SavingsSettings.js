@@ -38,6 +38,12 @@ const savingsSettingsSchema = new mongoose.Schema(
       max: 100,
       default: BUSINESS_RULES.LATE_FEE_PERCENT,
     },
+    savingsStartPeriod: {
+      type: String,
+      default: null,
+      match: [/^\d{4}-(0[1-9]|1[0-2])$/, 'Start period must use YYYY-MM'],
+    },
+    savingsStartConfiguredAt: { type: Date, default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   {

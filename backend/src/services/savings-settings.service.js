@@ -10,6 +10,7 @@ const EDITABLE_FIELDS = [
   'halfYearlyPrincipalPaisa',
   'monthlyDueDay',
   'lateFeePercent',
+  'savingsStartPeriod',
 ];
 
 function validateIntegerPaisa(value, label) {
@@ -18,6 +19,15 @@ function validateIntegerPaisa(value, label) {
     throw ApiError.badRequest(`${label} must be a positive whole amount.`, 'INVALID_SETTING');
   }
   return number;
+}
+
+/** Returns the current period in Asia/Dhaka in YYYY-MM format (en-CA). */
+function currentDhakaPeriod() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(new Date());
 }
 
 function normalizeUpdates(payload = {}) {
@@ -55,6 +65,24 @@ function normalizeUpdates(payload = {}) {
     }
     updates.lateFeePercent = Math.round(percent * 100) / 100;
   }
+  if (payload.savingsStartPeriod !== undefined) {
+    const raw = payload.savingsStartPeriod;
+    if (raw === null || raw === '') {
+      updates.savingsStartPeriod = null;
+    } else {
+      const value = String(raw);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+        throw ApiError.badRequest('Start period must use YYYY-MM.', 'INVALID_START_PERIOD');
+      }
+      if (value < '2000-01') {
+        throw ApiError.badRequest('Start period is too far in the past.', 'INVALID_START_PERIOD');
+      }
+      if (value > currentDhakaPeriod()) {
+        throw ApiError.badRequest('Start period cannot be in the future.', 'INVALID_START_PERIOD');
+      }
+      updates.savingsStartPeriod = value;
+    }
+  }
 
   const changed = Object.keys(updates);
   if (!changed.length) {
@@ -86,9 +114,30 @@ export async function getSavingsSettings() {
 
 /** Updates editable savings settings and records an audit trail. */
 export async function updateSavingsSettings(payload, actor, req) {
+  const RATE_FIELDS = ['monthlyPrincipalPaisa', 'halfYearlyPrincipalPaisa', 'monthlyDueDay', 'lateFeePercent'];
+  const permissions = actor?.permissions;
+  if (
+    Array.isArray(permissions)
+    && !permissions.includes('savings.configure')
+    && RATE_FIELDS.some((field) => payload[field] !== undefined)
+  ) {
+    throw ApiError.forbidden(
+      'Changing savings rates requires the rate configuration permission.',
+      'RATE_CONFIG_PERMISSION_REQUIRED',
+    );
+  }
   const settings = await getSavingsSettings();
   const before = settings.toObject();
   const updates = normalizeUpdates(payload);
+
+  // Snapshot rule for savingsStartConfiguredAt
+  const hadStart = Boolean(settings.savingsStartPeriod);
+  const nextStart = updates.savingsStartPeriod;
+  if (!hadStart && nextStart) {
+    updates.savingsStartConfiguredAt = new Date();
+  } else if (hadStart && nextStart === null) {
+    updates.savingsStartConfiguredAt = null;
+  }
 
   Object.assign(settings, updates, { updatedBy: actor?._id });
   await settings.save();
@@ -113,6 +162,8 @@ export function settingsRules(settings) {
     halfYearlyPrincipalPaisa: settings.halfYearlyPrincipalPaisa,
     monthlyDueDay: settings.monthlyDueDay,
     lateFeePercent: settings.lateFeePercent,
+    savingsStartPeriod: settings.savingsStartPeriod,
+    savingsStartConfiguredAt: settings.savingsStartConfiguredAt,
   };
 }
 

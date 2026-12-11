@@ -246,3 +246,115 @@ describe('due generation', () => {
     assert.match(notification.message, /250,000|250000|late fee/i);
   });
 });
+
+describe('savings start period', () => {
+  const RATE_FIELDS = {
+    monthlyPrincipalPaisa: 1200000,
+    halfYearlyPrincipalPaisa: 6000000,
+    monthlyDueDay: 20,
+    lateFeePercent: 5,
+  };
+
+  test('first save stores the month and a roster cutoff', async () => {
+    const settings = await updateSavingsSettings(
+      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      admin,
+      null,
+    );
+    assert.equal(settings.savingsStartPeriod, '2025-10');
+    assert.ok(settings.savingsStartConfiguredAt instanceof Date);
+  });
+
+  test('changing or re-saving the month keeps the original cutoff', async () => {
+    const first = await updateSavingsSettings(
+      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      admin,
+      null,
+    );
+    const cutoff = first.savingsStartConfiguredAt.getTime();
+
+    const same = await updateSavingsSettings(
+      { savingsStartPeriod: '2025-10' },
+      admin,
+      null,
+    );
+    assert.equal(same.savingsStartConfiguredAt.getTime(), cutoff);
+
+    const changed = await updateSavingsSettings(
+      { savingsStartPeriod: '2025-01' },
+      admin,
+      null,
+    );
+    assert.equal(changed.savingsStartPeriod, '2025-01');
+    assert.equal(changed.savingsStartConfiguredAt.getTime(), cutoff);
+  });
+
+  test('clearing removes the month and the cutoff; re-setting takes a new cutoff', async () => {
+    await updateSavingsSettings(
+      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      admin,
+      null,
+    );
+    const cleared = await updateSavingsSettings(
+      { savingsStartPeriod: null },
+      admin,
+      null,
+    );
+    assert.equal(cleared.savingsStartPeriod, null);
+    assert.equal(cleared.savingsStartConfiguredAt, null);
+
+    const again = await updateSavingsSettings(
+      { savingsStartPeriod: '2025-11' },
+      admin,
+      null,
+    );
+    assert.ok(again.savingsStartConfiguredAt instanceof Date);
+  });
+
+  test('rejects malformed, pre-2000 and future months', async () => {
+    for (const value of ['2025-13', '25-10', '2025-1', '1999-12', '2999-01']) {
+      await assert.rejects(
+        () => updateSavingsSettings({ savingsStartPeriod: value }, admin, null),
+        (error) => error.code === 'INVALID_START_PERIOD',
+        `expected ${value} to be rejected`,
+      );
+    }
+  });
+
+  test('audits the start month before and after', async () => {
+    await updateSavingsSettings(
+      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      admin,
+      null,
+    );
+    const audit = await AuditLog.findOne({ action: 'savings_settings.updated' })
+      .sort({ at: -1 })
+      .lean();
+    assert.equal(audit.before.savingsStartPeriod, null);
+    assert.equal(audit.after.savingsStartPeriod, '2025-10');
+    assert.ok(audit.after.savingsStartConfiguredAt);
+  });
+
+  test('a manual-entry-only actor may set the month but not a rate', async () => {
+    const manualActor = {
+      _id: admin._id,
+      role: 'custom_manual',
+      permissions: ['savings.view', 'savings.manual_entry_all'],
+    };
+    const settings = await updateSavingsSettings(
+      { savingsStartPeriod: '2025-10' },
+      manualActor,
+      null,
+    );
+    assert.equal(settings.savingsStartPeriod, '2025-10');
+
+    await assert.rejects(
+      () => updateSavingsSettings(
+        { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+        manualActor,
+        null,
+      ),
+      (error) => error.code === 'RATE_CONFIG_PERMISSION_REQUIRED',
+    );
+  });
+});
