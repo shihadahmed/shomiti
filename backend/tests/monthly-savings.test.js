@@ -14,6 +14,7 @@ import {
 } from '../src/services/monthly-savings.service.js';
 import { updateSavingsSettings } from '../src/services/savings-settings.service.js';
 import { hashPassword } from '../src/utils/password.js';
+import Notification from '../src/models/Notification.js';
 
 const NOW = new Date('2026-12-10T06:00:00.000Z'); // 10 Dec 2026, 12:00 Dhaka
 
@@ -58,6 +59,10 @@ beforeEach(async () => {
     Member.deleteMany({}),
   ]);
 });
+
+async function setCreatedAt(memberId, createdAt) {
+  await Member.updateOne({ _id: memberId }, { $set: { createdAt } }, { timestamps: false });
+}
 
 describe('monthly savings computation', () => {
   test('counts the join month through the current month and prices overdue months', async () => {
@@ -118,6 +123,105 @@ describe('monthly savings computation', () => {
     );
     assert.equal(state.summary.deadline.toISOString(), '2026-12-20T17:59:59.999Z');
     assert.equal(state.joinPeriod, '2025-11');
+  });
+
+  test('start month applies to a member already on the roster', async () => {
+    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ key: 'global' });
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
+    );
+    await setCreatedAt(member._id, new Date(settings.savingsStartConfiguredAt.getTime() - 60_000));
+
+    const state = await getMonthlySavingsState(member._id, { now: NOW });
+    assert.equal(state.startPeriod, '2025-10');
+    assert.equal(state.joinPeriod, '2025-10');
+    assert.equal(state.periods[0].period, '2025-10');
+  });
+
+  test('start month does not apply to a member created after the cutoff', async () => {
+    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ key: 'global' });
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
+    );
+    await setCreatedAt(member._id, new Date(settings.savingsStartConfiguredAt.getTime() + 60_000));
+
+    const state = await getMonthlySavingsState(member._id, { now: NOW });
+    assert.equal(state.periods[0].period, '2026-06');
+  });
+
+  test('an earlier join date wins over the start month', async () => {
+    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2025-05-15T00:00:00.000Z') }),
+    );
+
+    const state = await getMonthlySavingsState(member._id, { now: NOW });
+    assert.equal(state.periods[0].period, '2025-05');
+  });
+
+  test('a start month without a cutoff is ignored', async () => {
+    await SavingsSettings.create({ key: 'global', savingsStartPeriod: '2025-10' });
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
+    );
+
+    const state = await getMonthlySavingsState(member._id, { now: NOW });
+    assert.equal(state.periods[0].period, '2026-06');
+  });
+
+  test('cancelled months are excluded from the payable list', async () => {
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2026-10-15T00:00:00.000Z') }),
+    );
+    await SavingsDue.create({
+      dueNo: 'DUE-CANCELLED-1',
+      member: member._id,
+      savingsType: 'monthly',
+      period: '2026-11',
+      principalPaisa: 1000000,
+      totalDuePaisa: 1000000,
+      dueDate: monthlyDueDate('2026-11', 20),
+      status: 'cancelled',
+      createdBy: admin._id,
+    });
+
+    const state = await getMonthlySavingsState(member._id, { now: NOW });
+    assert.ok(!state.periods.some((entry) => entry.period === '2026-11'));
+  });
+
+  test('reminders include months from the configured start period', async () => {
+    const { runSavingsReminders } = await import('../src/services/savings-reminder.service.js');
+    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ key: 'global' });
+    const member = await Member.create(
+      makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
+    );
+    await setCreatedAt(member._id, new Date(settings.savingsStartConfiguredAt.getTime() - 60_000));
+    const reminderUser = await User.create({
+      name: 'Reminder Member',
+      email: `reminder-${Date.now()}@test.local`,
+      phone: `018${String(Date.now()).slice(-8)}`,
+      role: 'member',
+      passwordHash: await hashPassword('Member@12345'),
+      isActive: true,
+      status: 'active',
+      memberId: member._id,
+    });
+
+    const result = await runSavingsReminders({ now: NOW });
+    assert.ok(result.considered >= 1);
+
+    const notification = await Notification.findOne({
+      user: reminderUser._id,
+      type: 'savings_reminder',
+    }).lean();
+    assert.ok(notification, 'expected an in-app reminder');
+    assert.ok(
+      notification.metadata.periods.some((row) => row.period === '2025-10'),
+      'the reminder payload must include historical months',
+    );
   });
 
   test('excludes months that already have a paid due', async () => {

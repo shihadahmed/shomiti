@@ -108,8 +108,17 @@ export function buildMonthlyState({
     throw new Error('buildMonthlyState requires savings rules.');
   }
 
-  const startPeriod = periodOf(member.joinDate || member.createdAt || now);
+  const joinPeriod = periodOf(member.joinDate || member.createdAt || now);
   const currentPeriod = periodOf(now);
+  let startPeriod = joinPeriod;
+  if (rules.savingsStartPeriod && rules.savingsStartConfiguredAt) {
+    if (joinPeriod < rules.savingsStartPeriod) {
+      startPeriod = joinPeriod;
+    } else if (member.createdAt && new Date(member.createdAt) <= new Date(rules.savingsStartConfiguredAt)) {
+      startPeriod = rules.savingsStartPeriod;
+    }
+  }
+  if (startPeriod > currentPeriod) startPeriod = currentPeriod;
   const periods = listMonthlyPeriods(startPeriod, currentPeriod);
   const dueByPeriod = new Map();
   for (const row of dueRows) {
@@ -123,11 +132,12 @@ export function buildMonthlyState({
   const unpaid = [];
   for (const period of periods) {
     const dueRow = dueByPeriod.get(period) || null;
-    if (dueRow?.status === SAVINGS_DUE_STATUS.PAID) continue;
+    if (dueRow?.status === SAVINGS_DUE_STATUS.PAID || dueRow?.status === SAVINGS_DUE_STATUS.CANCELLED) continue;
 
     const dueDate = monthlyDueDate(period, dueDay);
     const isOverdue = now > dueDate;
-    const lateFeePaisa = isOverdue
+    const waived = dueRow?.lateFeeWaived === true;
+    const lateFeePaisa = isOverdue && !waived
       ? Math.round(principalPaisa * lateFeePercent / 100)
       : 0;
 
@@ -141,6 +151,8 @@ export function buildMonthlyState({
       isCurrentPeriod: period === currentPeriod,
       dueId: dueRow?._id ? String(dueRow._id) : null,
       dueNo: dueRow?.dueNo || null,
+      lateFeeWaived: waived,
+      lateFeeWaivedPaisa: waived ? Number(dueRow?.lateFeeWaivedPaisa || 0) : 0,
       pendingPayment: dueRow?._id
         ? pendingByDueId.get(String(dueRow._id)) || null
         : null,
@@ -154,6 +166,7 @@ export function buildMonthlyState({
   return {
     memberId: String(member._id),
     joinPeriod: startPeriod,
+    startPeriod,
     periods: unpaid,
     summary: {
       unpaidCount: unpaid.length,

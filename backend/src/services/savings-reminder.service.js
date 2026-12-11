@@ -14,6 +14,7 @@ import {
   buildMonthlyState,
   getMonthlySavingsState,
 } from './monthly-savings.service.js';
+import { getSavingsSettings, settingsRules } from './savings-settings.service.js';
 
 const reminderInFlight = new Map();
 const reminderCooldowns = new Map();
@@ -96,17 +97,13 @@ async function runSavingsRemindersInternal({ now = new Date(), actor = null, req
     return { considered: 0, sentCount: 0, skippedCount: 0, channels: { inApp: 0, email: 0, sms: 0 }, windowOpen: false };
   }
 
-  const settings = await import('./savings-settings.service.js').then(m => m.getSavingsSettings());
-  const effectiveRules = {
-    monthlyPrincipalPaisa: settings.monthlyPrincipalPaisa,
-    monthlyDueDay: settings.monthlyDueDay,
-    lateFeePercent: settings.lateFeePercent,
-  };
+  const settings = await getSavingsSettings();
+  const effectiveRules = settingsRules(settings);
 
   const windowOpen = dayOfMonth(now) >= 1 && dayOfMonth(now) <= effectiveRules.monthlyDueDay;
 
   const members = await Member.find({ status: 'active' })
-    .select('_id code fullName fullNameBn phone email joinDate userId')
+    .select('_id code fullName fullNameBn phone email joinDate userId createdAt')
     .lean();
 
   let considered = 0;
