@@ -172,7 +172,9 @@ export default function MyDuesPage() {
     } catch (requestError) {
       const message = requestError?.details?.requiredAmount
         ? tr('savings.fullPaymentRequired', { amount: formatMoney(requestError.details.requiredAmount) })
-        : requestError?.message || tr('error.generic');
+        : requestError?.code === 'HISTORICAL_PAYMENT_STAFF_ONLY'
+          ? tr('savings.pastMonthStaffOnly')
+          : requestError?.message || tr('error.generic');
       setPayErrors({ submit: message });
     } finally {
       setPaySubmitting(false);
@@ -196,6 +198,7 @@ export default function MyDuesPage() {
   const monthly = data?.monthly;
   const monthlyPeriods = monthly?.periods || [];
   const monthlySummary = monthly?.summary;
+  const currentPeriod = monthlySummary?.currentPeriod || '';
 
   return (
     <AppShell>
@@ -270,12 +273,14 @@ export default function MyDuesPage() {
                         </span>
                       </td>
                       <td className="px-3 py-2 text-right">
-                        {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && (
+                        {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && isHistorical && (
+                          <span className="text-xs text-amber-700">{tr('savings.pastMonthStaffOnly')}</span>
+                        )}
+                        {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && !isHistorical && (
                           <button
                             type="button"
                             className="btn-primary text-xs px-3 py-1.5"
-                            onClick={() => openPay({ ...period, kind: 'monthly', dueNo: period.period, totalDuePaisa: period.totalPaisa })}
-                          >
+                            onClick={() => openPay({ ...period, kind: 'monthly', dueNo: period.period, totalDuePaisa: period.totalPaisa })}>
                             {tr('savings.pay')}
                           </button>
                         )}

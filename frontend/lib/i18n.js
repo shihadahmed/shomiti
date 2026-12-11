@@ -1057,6 +1057,7 @@ const en = {
   'error.sessionExpired': 'Your session expired. Please sign in again.',
   'error.rateLimited': 'Too many attempts. Please wait a moment and try again.',
   'error.notFound': 'The requested item was not found.',
+  'error.HISTORICAL_PAYMENT_STAFF_ONLY': 'Past monthly savings can only be recorded by staff.',
   'error.validation': 'Please correct the highlighted fields.',
 
   'validation.required': 'This field is required.',
@@ -2544,6 +2545,7 @@ const bn = {
   'error.sessionExpired': 'সেশনের মেয়াদ শেষ। আবার সাইন ইন করুন।',
   'error.rateLimited': 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
   'error.notFound': 'অনুরোধকৃত তথ্য পাওয়া যায়নি।',
+  'error.HISTORICAL_PAYMENT_STAFF_ONLY': 'আগের মাসের সঞ্চয় শুধু কর্মীরা রেকর্ড করতে পারবেন।',
   'error.validation': 'চিহ্নিত ঘরগুলো ঠিক করুন।',
 
   'validation.required': 'এই তথ্য আবশ্যক।',
