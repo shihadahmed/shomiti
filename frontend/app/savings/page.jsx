@@ -8,6 +8,7 @@ import { useLang } from '@/lib/useLang';
 import { useApi, apiPost, apiGet } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
+import ManualEntryParamSync from '@/components/layout/ManualEntryParamSync';
 import {
   Icon,
   Input,
@@ -86,6 +87,11 @@ export default function SavingsPage() {
   const [memberSearchResults, setMemberSearchResults] = useState([]);
   const [memberSearchLoading, setMemberSearchLoading] = useState(false);
 
+  // Monthly selection & waiver state
+  const [monthlySelection, setMonthlySelection] = useState([]);
+  const [waiveLateFee, setWaiveLateFee] = useState(false);
+  const [manualEntryError, setManualEntryError] = useState('');
+
   // Memoize query params to prevent unnecessary re-fetches
   const queryParams = useMemo(() => ({
     page,
@@ -119,6 +125,22 @@ export default function SavingsPage() {
     }
   }, [mounted, checking, isAuthenticated, router]);
 
+  // Fetch monthly unpaid months for the manual entry modal
+  const { data: monthlyData, loading: monthlyLoading, reload: reloadMonthly } = useApi(
+    `/savings/members/${manualEntryForm.memberId}/monthly`,
+    undefined,
+    {
+      enabled: manualEntryOpen && Boolean(manualEntryForm.memberId) && manualEntryForm.savingsType === 'monthly',
+    },
+  );
+  const monthlyState = monthlyData?.monthly || null;
+
+  // Reset monthly selection and waiver when member or type changes
+  useEffect(() => {
+    setMonthlySelection([]);
+    setWaiveLateFee(false);
+  }, [manualEntryForm.memberId, manualEntryForm.savingsType]);
+
   const handleSearch = useCallback((e) => {
     e?.preventDefault();
     setPage(1);
@@ -128,6 +150,33 @@ export default function SavingsPage() {
   const applyUrlSearch = useCallback((value) => {
     setSearch(value);
     setPage(1);
+  }, []);
+
+  const openManualEntryFromUrl = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    const manual = params.get('manual');
+    if (manual !== '1') return;
+    const memberId = params.get('memberId');
+    if (!memberId) return;
+    const memberName = params.get('memberName') || '';
+    const period = params.get('period') || '';
+    setManualEntryForm({
+      memberId,
+      memberSearch: memberName,
+      savingsType: 'monthly',
+      period,
+      amount: '',
+      method: 'cash',
+      paidAt: '',
+      providerRef: '',
+      senderNumber: '',
+      bankName: '',
+      note: '',
+      isCustomAmount: false,
+    });
+    setMonthlySelection(period ? [period] : []);
+    setWaiveLateFee(false);
+    setManualEntryOpen(true);
   }, []);
 
   const resetFilters = () => {
@@ -172,27 +221,55 @@ export default function SavingsPage() {
   };
 
   // Submit manual entry
-  const handleManualEntrySubmit = async (e) => {
-    e.preventDefault();
-    setManualEntryLoading(true);
-    try {
-      const payload = {
-        memberId: manualEntryForm.memberId,
-        savingsType: manualEntryForm.savingsType,
-        period: manualEntryForm.period,
-        amount: Number(manualEntryForm.amount),
-        method: manualEntryForm.method,
-        paidAt: manualEntryForm.paidAt || undefined,
-        providerRef: manualEntryForm.providerRef || undefined,
-        senderNumber: manualEntryForm.senderNumber || undefined,
-        bankName: manualEntryForm.bankName || undefined,
-        note: manualEntryForm.note || undefined,
-        isCustomAmount: manualEntryForm.isCustomAmount,
-      };
+  const handleManualEntrySubmit = async (event, options = {}) => {
+    event.preventDefault();
+    setManualEntryError('');
 
-      await apiPost('/savings/manual-entry', payload);
+    const isMonthly = manualEntryForm.savingsType === 'monthly';
+    const periods = isMonthly ? (options.periods || []) : [manualEntryForm.period];
+    if (isMonthly && periods.length === 0) {
+      setManualEntryError(tr('savings.selectMonthRequired'));
+      return;
+    }
+
+    setManualEntryLoading(true);
+    const failures = [];
+    let success = 0;
+
+    for (const period of periods) {
+      try {
+        const payload = {
+          memberId: manualEntryForm.memberId,
+          savingsType: manualEntryForm.savingsType,
+          period,
+          method: manualEntryForm.method,
+          paidAt: manualEntryForm.paidAt || undefined,
+          providerRef: manualEntryForm.providerRef || undefined,
+          senderNumber: manualEntryForm.senderNumber || undefined,
+          bankName: manualEntryForm.bankName || undefined,
+          note: manualEntryForm.note || undefined,
+        };
+        if (isMonthly) {
+          payload.waiveLateFee = Boolean(options.waiveLateFee);
+        } else {
+          payload.amount = Number(manualEntryForm.amount);
+          payload.isCustomAmount = manualEntryForm.isCustomAmount;
+        }
+        await apiPost('/savings/manual-entry', payload);
+        success += 1;
+      } catch (error) {
+        failures.push({ period, message: error?.message || tr('savings.manualEntryFailed') });
+      }
+    }
+
+    if (success > 0) reload();
+    if (isMonthly) reloadMonthly({ quiet: true });
+
+    if (failures.length === 0) {
       toast.success(tr('savings.manualEntryCreated'));
       setManualEntryOpen(false);
+      setMonthlySelection([]);
+      setWaiveLateFee(false);
       setManualEntryForm({
         memberId: '',
         memberSearch: '',
@@ -207,12 +284,12 @@ export default function SavingsPage() {
         note: '',
         isCustomAmount: false,
       });
-      reload();
-    } catch (err) {
-      toast.error(err?.message || tr('error.generic'));
-    } finally {
-      setManualEntryLoading(false);
+    } else {
+      toast.error(tr('savings.manualEntryPartial', { success, failed: failures.length }));
+      setMonthlySelection(failures.map((row) => row.period));
     }
+
+    setManualEntryLoading(false);
   };
 
   if (!mounted || checking) {
@@ -233,6 +310,7 @@ export default function SavingsPage() {
   return (
     <AppShell>
       <SearchParamSync onChange={applyUrlSearch} />
+      <ManualEntryParamSync onOpen={openManualEntryFromUrl} />
 
       {/* Header Area */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -449,6 +527,13 @@ export default function SavingsPage() {
         memberSearchResults={memberSearchResults}
         memberSearchLoading={memberSearchLoading}
         onSelectMember={selectMember}
+        monthlyState={monthlyState}
+        monthlyLoading={monthlyLoading}
+        selectedPeriods={monthlySelection}
+        onSelectionChange={setMonthlySelection}
+        waiveLateFee={waiveLateFee}
+        onWaiveChange={setWaiveLateFee}
+        error={manualEntryError}
         tr={tr}
       />
     </AppShell>
@@ -485,6 +570,13 @@ function ManualEntryModal({
   memberSearchResults,
   memberSearchLoading,
   onSelectMember,
+  monthlyState,
+  monthlyLoading,
+  selectedPeriods,
+  onSelectionChange,
+  waiveLateFee,
+  onWaiveChange,
+  error,
   tr,
 }) {
   const SAVINGS_TYPES = [
@@ -644,6 +736,21 @@ function ManualEntryModal({
               </label>
             )}
 
+            {form.savingsType === 'monthly' && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={waiveLateFee}
+                  onChange={(e) => onWaiveChange(e.target.checked)}
+                  className="mt-1 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-brand-800">{tr('savings.waiveLateFee')}</span>
+                  <span className="block text-xs text-brand-500">{tr('savings.waiveLateFeeHint')}</span>
+                </span>
+              </label>
+            )}
+
             <Select
               label={tr('savings.method')}
               value={form.method}
@@ -654,7 +761,7 @@ function ManualEntryModal({
 
             <Input
               label={tr('savings.paidAt')}
-              type="datetime-local"
+              type="date"
               value={form.paidAt}
               onChange={(e) => onChange('paidAt', e.target.value)}
               hint={tr('savings.paidAtHint')}
