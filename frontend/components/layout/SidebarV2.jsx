@@ -14,7 +14,10 @@ export function Sidebar({ isOpen, onClose, isCollapsed, onCollapseChange, pendin
   const { tr } = useLang();
 
   const role = user?.role || 'member';
-  const menuConfig = useMemo(() => menuSectionsForRole(role), [role]);
+  const menuConfig = useMemo(
+    () => menuSectionsForRole(role, user?.permissions || []),
+    [role, user],
+  );
 
   useEffect(() => {
     const handleResize = () => {

@@ -256,7 +256,7 @@ export default function GlobalSearch({ className = '' }) {
   const mobileInputRef = useRef(null);
 
   const sources = useMemo(() => {
-    const hrefs = new Set(searchHrefsForRole(user?.role));
+    const hrefs = new Set(searchHrefsForRole(user?.role, user?.permissions || []));
     const next = [];
     if (hrefs.has('/members')) {
       next.push({ group: 'members', path: '/members', map: (item) => toMemberResult(item, lang) });
@@ -364,7 +364,7 @@ export default function GlobalSearch({ className = '' }) {
     const seen = new Set();
     const rows = [];
 
-    for (const section of menuSectionsForRole(user?.role)) {
+    for (const section of menuSectionsForRole(user?.role, user?.permissions || [])) {
       const sectionLabel = navLabel(tr, section.section, section.title);
       for (const item of section.items) {
         if (item.disabled) continue;

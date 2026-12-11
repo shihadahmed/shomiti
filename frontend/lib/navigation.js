@@ -2,6 +2,18 @@ const ALL_ROLES = ['super_admin', 'treasurer', 'general_secretary', 'president',
 const STAFF_ROLES = ['super_admin', 'treasurer', 'general_secretary', 'president'];
 
 /**
+ * Check whether a nav item is visible for a given role/permissions combo.
+ */
+function matchesItem(item, builtInRole, permissions) {
+  if (item.always) return true;
+  if (builtInRole && item.roles?.includes(builtInRole)) return true;
+  if (!builtInRole && item.anyPermission?.length) {
+    return item.anyPermission.some((permission) => permissions.includes(permission));
+  }
+  return false;
+}
+
+/**
  * Canonical sidebar layout: every role sees the same four sections, with
  * items filtered by role. Empty sections are dropped automatically.
  */
@@ -15,6 +27,7 @@ const NAV_SECTIONS = [
         label: 'nav.dashboard',
         defaultTitle: 'Dashboard',
         icon: 'grid',
+        always: true,
         roles: ALL_ROLES,
       },
     ],
@@ -29,6 +42,7 @@ const NAV_SECTIONS = [
         defaultTitle: 'Savings & Schemes',
         icon: 'wallet',
         roles: ['super_admin', 'treasurer', 'general_secretary'],
+        anyPermission: ['savings.view', 'savings.manual_entry_all', 'savings.configure'],
       },
       {
         href: '/savings/my',
@@ -154,6 +168,7 @@ const NAV_SECTIONS = [
         defaultTitle: 'Settings',
         icon: 'settings',
         roles: ['super_admin', 'treasurer', 'general_secretary'],
+        anyPermission: ['savings.configure', 'savings.manual_entry_all'],
       },
       {
         href: '/profile',
@@ -199,11 +214,11 @@ function stripRoles({ roles, ...item }) {
 }
 
 /** Section + item list for a role, keeping only the items that role may see. */
-export function menuSectionsForRole(role) {
-  const resolvedRole = resolveRole(role);
+export function menuSectionsForRole(role, permissions = []) {
+  const builtInRole = ALL_ROLES.includes(role) ? role : null;
   return NAV_SECTIONS.map(({ items, ...section }) => ({
     ...section,
-    items: items.filter((item) => item.roles.includes(resolvedRole)).map(stripRoles),
+    items: items.filter((item) => matchesItem(item, builtInRole, permissions)).map(stripRoles),
   })).filter((section) => section.items.length > 0);
 }
 
@@ -212,12 +227,12 @@ export function menuSectionsForRole(role) {
  * Items flagged `disabled` are placeholders without a page, so they must never
  * be offered as a search destination.
  */
-export function searchHrefsForRole(role) {
-  const resolvedRole = resolveRole(role);
-  const hrefs = menuSectionsForRole(resolvedRole).flatMap((section) =>
+export function searchHrefsForRole(role, permissions = []) {
+  const builtInRole = ALL_ROLES.includes(role) ? role : null;
+  const hrefs = menuSectionsForRole(role, permissions).flatMap((section) =>
     section.items.filter((item) => !item.disabled).map((item) => item.href),
   );
-  return Array.from(new Set([...hrefs, ...(SEARCH_ONLY_HREFS[resolvedRole] || [])]));
+  return Array.from(new Set([...hrefs, ...(builtInRole ? (SEARCH_ONLY_HREFS[builtInRole] || []) : [])]));
 }
 
 /** Resolve a nav label, falling back to a readable title when a key is missing. */
