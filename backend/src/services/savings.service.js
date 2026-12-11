@@ -11,6 +11,7 @@ import { getPagination, paginationMeta } from '../utils/pagination.js';
 import { nextDocNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
+import { parseDhakaDateInput, dhakaCalendarDate } from '../utils/dhaka-date.js';
 import {
   ACCOUNT_CODES,
   MEMBER_STATUS,
@@ -922,73 +923,119 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
  * Enforces: no duplicate paid/pending dues, audit logging with performedBy/targetMember.
  */
 export async function createManualSavingsEntry(payload, actor, req, { idempotencyKey } = {}) {
-  const { memberId, savingsType, period, amount, method, paidAt, providerRef, senderNumber, bankName, note, isCustomAmount } = payload;
+  const { memberId, savingsType, period, amount, method, paidAt, providerRef, senderNumber, bankName, note, isCustomAmount, waiveLateFee } = payload;
 
-  // Validate member exists and is active
-  const member = await Member.findById(memberId);
-  if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
-  if (member.status !== MEMBER_STATUS.ACTIVE) {
-    throw ApiError.conflict('Only active members can have savings entries.', 'MEMBER_NOT_ACTIVE');
+  // Parse and validate payment date
+  const parsedPaidAt = paidAt ? parseDhakaDateInput(paidAt) : null;
+  if (parsedPaidAt) {
+    const today = dhakaCalendarDate(new Date());
+    const inputDay = dhakaCalendarDate(parsedPaidAt);
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt));
+    if ((dateOnly && inputDay > today) || (!dateOnly && parsedPaidAt > new Date())) {
+      throw ApiError.badRequest('Payment date cannot be in the future.', 'INVALID_PAYMENT_DATE');
+    }
   }
 
-  // Check for existing due for this member/type/period
-  let due = await SavingsDue.findOne({ member: memberId, savingsType, period });
-
-  if (due) {
-    // Block if already paid
-    if (due.status === SAVINGS_DUE_STATUS.PAID) {
-      throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
+  // Branch on savings type: monthly uses syncMonthlyDue + waiver logic;
+  // non-monthly uses the existing find/create flow.
+  let due;
+  if (savingsType === SAVINGS_TYPES.MONTHLY) {
+    if (parsedPaidAt && dhakaCalendarDate(parsedPaidAt).slice(0, 7) < period) {
+      throw ApiError.badRequest('Payment date cannot be before the savings month.', 'INVALID_PAYMENT_DATE');
     }
-    // Block if there's a pending payment
-    if (due.status === SAVINGS_DUE_STATUS.DUE || due.status === SAVINGS_DUE_STATUS.OVERDUE) {
-      const existingPayment = await Payment.findOne({ savingsDue: due._id, status: PAYMENT_STATUS.PENDING });
-      if (existingPayment) {
-        throw ApiError.conflict('A pending manual entry already exists for this due.', 'DUPLICATE_PENDING_ENTRY');
+    due = await syncMonthlyDue(memberId, period, actor, req);
+    if (waiveLateFee) {
+      if (!(actor?.permissions || []).includes('savings.manual_entry_all')) {
+        throw ApiError.forbidden('Waiving a late fee requires manual entry permission.', 'WAIVER_NOT_ALLOWED');
+      }
+      if (due.lateFeePaisa > 0) {
+        const waivedPaisa = due.lateFeePaisa;
+        due.lateFeePaisa = 0;
+        due.totalDuePaisa = due.principalPaisa;
+        due.lateFeeWaived = true;
+        due.lateFeeWaivedPaisa = waivedPaisa;
+        due.lateFeeWaivedBy = actor._id;
+        due.lateFeeWaivedAt = new Date();
+        await due.save();
+        await writeAudit({
+          actor: actor._id,
+          action: 'savings.late_fee_waived',
+          entityType: 'SavingsDue',
+          entityId: due._id,
+          after: {
+            member: String(due.member),
+            period: due.period,
+            dueNo: due.dueNo,
+            lateFeeWaivedPaisa: waivedPaisa,
+            lateFeePercent: due.lateFeePercent,
+            waivedBy: actor._id,
+          },
+          req,
+        });
       }
     }
-  }
+  } else {
+    if (waiveLateFee) {
+      throw ApiError.badRequest('Late fees can only be waived on monthly savings.', 'WAIVER_NOT_ALLOWED');
+    }
+    // Check for existing due for this member/type/period
+    due = await SavingsDue.findOne({ member: memberId, savingsType, period });
 
-  // If no due exists, create one
-  if (!due) {
-    const rules = settingsRules(await getSavingsSettings());
-    const principalPaisa = isCustomAmount ? toPaisa(amount) : getPrincipalForType(savingsType, rules);
+    if (due) {
+      // Block if already paid
+      if (due.status === SAVINGS_DUE_STATUS.PAID) {
+        throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
+      }
+      // Block if there's a pending payment
+      if (due.status === SAVINGS_DUE_STATUS.DUE || due.status === SAVINGS_DUE_STATUS.OVERDUE) {
+        const existingPayment = await Payment.findOne({ savingsDue: due._id, status: PAYMENT_STATUS.PENDING });
+        if (existingPayment) {
+          throw ApiError.conflict('A pending manual entry already exists for this due.', 'DUPLICATE_PENDING_ENTRY');
+        }
+      }
+    }
 
-    // For custom amount (one-time), use the provided amount as principal
-    // For fixed types (monthly/half-yearly), use configured principal
-    const effectivePrincipalPaisa = (savingsType === SAVINGS_TYPES.ONE_TIME || isCustomAmount)
-      ? toPaisa(amount)
-      : principalPaisa;
+    if (!due) {
+      const rules = settingsRules(await getSavingsSettings());
+      const principalPaisa = isCustomAmount ? toPaisa(amount) : getPrincipalForType(savingsType, rules);
 
-    const dueDate = calculateDueDate(savingsType, period, paidAt ? new Date(paidAt) : new Date(), rules);
-    const isPastDue = new Date() > dueDate;
-    const lateFeePercent = rules.lateFeePercent;
-    const lateFeePaisa = isPastDue ? calculateLateFee(effectivePrincipalPaisa, lateFeePercent) : 0;
-    const totalDuePaisa = effectivePrincipalPaisa + lateFeePaisa;
+      // For custom amount (one-time), use the provided amount as principal
+      // For fixed types (monthly/half-yearly), use configured principal
+      const effectivePrincipalPaisa = (savingsType === SAVINGS_TYPES.ONE_TIME || isCustomAmount)
+        ? toPaisa(amount)
+        : principalPaisa;
 
-    const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
+      const dueDate = calculateDueDate(savingsType, period, paidAt ? new Date(paidAt) : new Date(), rules);
+      const isPastDue = new Date() > dueDate;
+      const lateFeePercent = rules.lateFeePercent;
+      const lateFeePaisa = isPastDue ? calculateLateFee(effectivePrincipalPaisa, lateFeePercent) : 0;
+      const totalDuePaisa = effectivePrincipalPaisa + lateFeePaisa;
 
-    [due] = await SavingsDue.create([{
-      dueNo,
-      member: memberId,
-      savingsType,
-      period,
-      principalPaisa: effectivePrincipalPaisa,
-      lateFeePaisa,
-      lateFeePercent,
-      totalDuePaisa,
-      dueDate,
-      status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
-      createdBy: actor._id,
-    }]);
+      const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
 
-    await writeAudit({
-      actor: actor._id,
-      action: 'savings_due.created',
-      entityType: 'SavingsDue',
-      entityId: due._id,
-      after: due,
-      req,
-    });
+      [due] = await SavingsDue.create([{
+        dueNo,
+        member: memberId,
+        savingsType,
+        period,
+        principalPaisa: effectivePrincipalPaisa,
+        lateFeePaisa,
+        lateFeePercent,
+        totalDuePaisa,
+        dueDate,
+        status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+        createdBy: actor._id,
+      }]);
+
+      await writeAudit({
+        actor: actor._id,
+        action: 'savings_due.created',
+        entityType: 'SavingsDue',
+        entityId: due._id,
+        after: due,
+        req,
+      });
+    }
   }
 
   // Process payment through standard pipeline
@@ -1000,7 +1047,6 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     {
       amount: paymentAmount / 100, // convert to taka for paySavingsDue which uses toPaisa
       method,
-      paidAt: paidAt ? new Date(paidAt).toISOString() : undefined,
       providerRef,
       senderNumber,
       bankName,
@@ -1008,7 +1054,7 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     },
     actor,
     req,
-    { idempotencyKey },
+    { idempotencyKey, paidAt: parsedPaidAt || undefined },
   );
 
   // Enhance audit log with manual entry specifics
@@ -1026,6 +1072,10 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
         amountPaisa: paymentAmount,
         method,
         manualEntry: true,
+        paidAt: paidAt || null,
+        waiveLateFee: Boolean(waiveLateFee),
+        lateFeeWaivedPaisa: due.lateFeeWaived ? due.lateFeeWaivedPaisa : 0,
+        period: due.period,
       },
       req,
     });

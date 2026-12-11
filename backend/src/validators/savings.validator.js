@@ -165,10 +165,22 @@ export const createManualEntryRules = [
   body('memberId').isMongoId().withMessage('validation.identifier'),
   body('savingsType').isIn(SAVINGS_TYPE_VALUES).withMessage('validation.enum'),
   body('period').trim().isLength({ min: 1, max: 20 }),
-  body('amount').custom((value) => {
+  body('amount').optional({ values: 'falsy' }).custom((value) => {
     const amount = Number(value);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('validation.amount');
-    if (!/^\d+(\.\d{1,2})?$/.test(String(value))) throw new Error('validation.amountFormat');
+    return true;
+  }),
+  body('waiveLateFee').optional().isBoolean().toBoolean(),
+  body('isCustomAmount').optional().isBoolean().toBoolean(),
+  body().custom((_value, { req }) => {
+    if (req.body.savingsType === 'monthly') {
+      if (req.body.isCustomAmount === true) throw new Error('validation.enum');
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(req.body.period || ''))) {
+        throw new Error('validation.pattern');
+      }
+      return true;
+    }
+    if (!req.body.amount) throw new Error('validation.required');
     return true;
   }),
   body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
@@ -177,5 +189,4 @@ export const createManualEntryRules = [
   body('senderNumber').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
   body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
   body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
-  body('isCustomAmount').optional().isBoolean(),
 ];
