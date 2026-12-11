@@ -13,6 +13,13 @@ export const createExpenseRules = [
   body('payee').optional({ values: 'falsy' }).trim().isLength({ max: 160 }),
   body('paymentMethod').optional().isIn(['cash', 'bkash', 'nagad', 'rocket', 'bank_transfer']).withMessage('validation.enum'),
   body('description').optional({ values: 'falsy' }).trim().isLength({ max: 1000 }),
+  body('expenseDate').optional().custom((value) => {
+    if (!value) return true;
+    const date = new Date(value);
+    if (isNaN(date.getTime())) throw new Error('validation.date');
+    return true;
+  }),
+  body('voucherNo').optional({ values: 'falsy' }).trim().isLength({ max: 100 }),
 ];
 
 export const submitExpenseRules = [
@@ -37,6 +44,9 @@ export const listExpenseRules = [
   query('search').optional().trim(),
   query('from').optional({ values: 'falsy' }).isISO8601().withMessage('validation.date'),
   query('to').optional({ values: 'falsy' }).isISO8601().withMessage('validation.date'),
+  query('expenseDateFrom').optional({ values: 'falsy' }).isISO8601().withMessage('validation.date'),
+  query('expenseDateTo').optional({ values: 'falsy' }).isISO8601().withMessage('validation.date'),
+  query('paymentSource').optional().isIn(['cash', 'bkash', 'nagad', 'rocket', 'bank_transfer']).withMessage('validation.enum'),
 ];
 
 export const expenseIdParam = [param('id').isMongoId().withMessage('validation.identifier')];
