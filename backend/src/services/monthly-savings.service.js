@@ -5,7 +5,7 @@ import Payment from '../models/Payment.js';
 import SavingsAccount from '../models/SavingsAccount.js';
 import SavingsTransaction from '../models/SavingsTransaction.js';
 import ApiError from '../utils/ApiError.js';
-import { PAYMENT_STATUS, SAVINGS_TYPES, SAVINGS_DUE_STATUS, TRANSACTION_TYPES, TRANSACTION_STATUS } from '../config/constants.js';
+import { PAYMENT_STATUS, ROLES, SAVINGS_TYPES, SAVINGS_DUE_STATUS, TRANSACTION_TYPES, TRANSACTION_STATUS } from '../config/constants.js';
 import {
   getSavingsSettings,
   settingsRules,
@@ -328,6 +328,13 @@ export async function payMonthlySaving(period, payload, actor, req, { idempotenc
     throw ApiError.forbidden('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
   }
   const memberId = String(actor.memberId);
+
+  if (actor?.role === ROLES.MEMBER && period < periodOf(new Date())) {
+    throw ApiError.forbidden(
+      'Past monthly savings can only be recorded by staff.',
+      'HISTORICAL_PAYMENT_STAFF_ONLY',
+    );
+  }
 
   const due = await syncMonthlyDue(memberId, period, actor, req);
   const amountTaka = String(due.totalDuePaisa / 100);

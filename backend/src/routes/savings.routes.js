@@ -17,6 +17,7 @@ import {
   createManualEntryRules,
   listMemberPaymentsRules,
   payMonthlySavingsRules,
+  memberMonthlyStateRules,
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
 import * as settingsController from '../controllers/savings-settings.controller.js';
@@ -98,15 +99,24 @@ router.use(requireStaff);
 // Savings configuration
 router.get(
   '/settings',
-  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
+  requirePermission('savings.configure', 'savings.manual_entry_all'),
   settingsController.getSettings,
 );
 router.patch(
   '/settings',
-  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
+  requirePermission('savings.configure', 'savings.manual_entry_all'),
   updateSavingsSettingsRules,
   validate,
   settingsController.updateSettings,
+);
+
+// Staff monthly member endpoint
+router.get(
+  '/members/:memberId/monthly',
+  requirePermission('savings.view', 'savings.manual_entry_all'),
+  memberMonthlyStateRules,
+  validate,
+  savingsController.memberMonthlyState,
 );
 
 // Dues management

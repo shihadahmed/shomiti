@@ -255,6 +255,11 @@ export const memberAccounts = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { items } });
 });
 
+export const memberMonthlyState = asyncHandler(async (req, res) => {
+  const monthly = await getMonthlySavingsState(String(req.params.memberId));
+  res.json({ success: true, data: { monthly } });
+});
+
 export const mySavingsDashboard = asyncHandler(async (req, res) => {
   if (!req.user.memberId) {
     return res.json({

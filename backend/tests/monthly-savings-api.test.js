@@ -13,15 +13,21 @@ import Payment from '../src/models/Payment.js';
 import SavingsTransaction from '../src/models/SavingsTransaction.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
 import Notification from '../src/models/Notification.js';
+import Role from '../src/models/Role.js';
+import { DEFAULT_SYSTEM_ROLES } from '../src/config/constants.js';
+import { periodOf } from '../src/services/monthly-savings.service.js';
+import { shiftPeriod, currentMonthlyPeriod, currentHalfYearlyPeriod } from '../src/services/savings.service.js';
 import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
-import { currentMonthlyPeriod, currentHalfYearlyPeriod } from '../src/services/savings.service.js';
 
 let mongoServer;
+let admin;
 let adminToken;
 let memberToken;
 let member;
+let manualStaffToken;
+let configureStaffToken;
 
 const withAuth = (req, token) =>
   req.set('Authorization', `Bearer ${token}`).set('X-Requested-With', 'XMLHttpRequest');
@@ -42,7 +48,7 @@ before(async () => {
   await mongoose.connect(mongoServer.getUri());
   await ensureChartOfAccounts();
 
-  const admin = await User.create({
+  admin = await User.create({
     name: 'API Admin',
     email: 'api.admin@test.local',
     phone: '01700000555',
@@ -52,6 +58,42 @@ before(async () => {
     status: 'active',
   });
   adminToken = signAccessToken(admin);
+
+  await Role.create(DEFAULT_SYSTEM_ROLES);
+  await Role.create({
+    name: 'custom_manual',
+    description: 'Manual savings entries only',
+    isSystemLocked: false,
+    permissions: ['savings.view', 'savings.manual_entry_all'],
+  });
+  await Role.create({
+    name: 'custom_configure',
+    description: 'Savings rate configuration',
+    isSystemLocked: false,
+    permissions: ['savings.view', 'savings.configure'],
+  });
+
+  const manualUser = await User.create({
+    name: 'Manual Staff',
+    email: 'manual.staff@test.local',
+    phone: '01700000601',
+    role: 'custom_manual',
+    passwordHash: await hashPassword('Staff@12345'),
+    isActive: true,
+    status: 'active',
+  });
+  manualStaffToken = signAccessToken(manualUser);
+
+  const configureUser = await User.create({
+    name: 'Configure Staff',
+    email: 'configure.staff@test.local',
+    phone: '01700000602',
+    role: 'custom_configure',
+    passwordHash: await hashPassword('Staff@12345'),
+    isActive: true,
+    status: 'active',
+  });
+  configureStaffToken = signAccessToken(configureUser);
 
   // Member joined two months ago (2026-10 and 2026-11 unpaid, 2026-12 current)
   const joinDate = new Date('2026-10-15T00:00:00.000Z');
@@ -92,6 +134,8 @@ beforeEach(async () => {
     Notification.deleteMany({}),
   ]);
 });
+
+const PAST_PERIOD = shiftPeriod(periodOf(new Date()), -2);
 
 describe('monthly savings API responses', () => {
   test('GET /api/savings/my/dues includes monthly computed data and excludes unpaid monthly rows from items', async () => {
@@ -213,5 +257,86 @@ describe('monthly savings API responses', () => {
     const res = await withAuth(request(app).get('/api/savings/my/dues'), unlinkedToken);
     assert.equal(res.status, 200);
     assert.equal(res.body.data.monthly, null);
+  });
+
+  test('GET /api/savings/members/:id/monthly returns the historical list for staff', async () => {
+    const res = await withAuth(
+      request(app).get(`/api/savings/members/${member._id}/monthly`),
+      manualStaffToken,
+    );
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray(res.body.data.monthly.periods));
+    assert.ok(res.body.data.monthly.periods.length >= 3);
+  });
+
+  test('a member token cannot read the staff monthly endpoint', async () => {
+    const res = await withAuth(
+      request(app).get(`/api/savings/members/${member._id}/monthly`),
+      memberToken,
+    );
+    assert.equal(res.status, 403);
+  });
+
+  test('settings are readable with manual-entry permission and writable for the start month', async () => {
+    const getRes = await withAuth(request(app).get('/api/savings/settings'), manualStaffToken);
+    assert.equal(getRes.status, 200);
+
+    const patchRes = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
+      .send({ savingsStartPeriod: '2025-10' });
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.body.data.settings.savingsStartPeriod, '2025-10');
+  });
+
+  test('manual-entry permission cannot change a rate', async () => {
+    const res = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
+      .send({ monthlyPrincipalPaisa: 1200000 });
+    assert.equal(res.status, 403);
+  });
+
+  test('configure permission can change a rate', async () => {
+    const res = await withAuth(request(app).patch('/api/savings/settings'), configureStaffToken)
+      .send({ monthlyPrincipalPaisa: 1200000 });
+    assert.equal(res.status, 200);
+  });
+
+  test('a member cannot pay a past monthly period', async () => {
+    const past = '2026-10';
+    const res = await withAuth(
+      request(app).post(`/api/savings/my/months/${past}/pay`),
+      memberToken,
+    ).field('method', 'bkash').field('amount', '10000');
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'HISTORICAL_PAYMENT_STAFF_ONLY');
+    assert.equal(await SavingsDue.countDocuments({ period: past, member: member._id }), 0);
+  });
+
+  test('a member cannot pay a past monthly due by id', async () => {
+    const past = '2026-10';
+    const due = await SavingsDue.create({
+      dueNo: `DUE-GUARD-${Date.now()}`,
+      member: member._id,
+      savingsType: 'monthly',
+      period: past,
+      principalPaisa: 1000000,
+      totalDuePaisa: 1000000,
+      dueDate: new Date('2026-10-20T17:59:59.999Z'),
+      status: 'overdue',
+      createdBy: admin._id,
+    });
+    const res = await withAuth(
+      request(app).post(`/api/savings/dues/${due._id}/pay`),
+      memberToken,
+    ).field('method', 'bkash').field('amount', '10000');
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'HISTORICAL_PAYMENT_STAFF_ONLY');
+  });
+
+  test('the current month remains payable by the member', async () => {
+    const current = periodOf(new Date());
+    const res = await withAuth(
+      request(app).post(`/api/savings/my/months/${current}/pay`),
+      memberToken,
+    ).field('method', 'bkash').field('amount', '10000');
+    assert.equal(res.status, 201);
   });
 });

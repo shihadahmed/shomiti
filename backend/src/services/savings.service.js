@@ -54,6 +54,24 @@ export function nowInDhaka() {
   return new Date(new Date().toLocaleString('en-US', { timeZone: DHAKA_TZ }));
 }
 
+/** Current Dhaka period as YYYY-MM string. */
+function currentDhakaPeriod() {
+  const { year, month } = dhakaDateParts(new Date());
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/** Check if actor may pay a due (blocks member past-month payments). */
+function assertMemberMayPay(due, actor) {
+  if (actor?.role !== ROLES.MEMBER) return;
+  if (due.savingsType !== SAVINGS_TYPES.MONTHLY) return;
+  if (due.period < currentDhakaPeriod()) {
+    throw ApiError.forbidden(
+      'Past monthly savings can only be recorded by staff.',
+      'HISTORICAL_PAYMENT_STAFF_ONLY',
+    );
+  }
+}
+
 /** Dhaka wall-clock year/month/day of an instant. */
 function dhakaDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -89,6 +107,22 @@ const cooldownLocks = {
 const generationLocks = new Map();
 let overdueLock = null;
 const COOLDOWN_MS = Number(process.env.SAVINGS_AUTOMATION_COOLDOWN_MS ?? 5 * 60 * 1000);
+
+/** Shift a period by N months (negative N goes backwards). */
+export function shiftPeriod(period, N = 1) {
+  const [year, month] = period.split('-').map(Number);
+  let y = year;
+  let m = month + N;
+  while (m > 12) {
+    m -= 12;
+    y += 1;
+  }
+  while (m <= 0) {
+    m += 12;
+    y -= 1;
+  }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
 
 /** Get current monthly period in YYYY-MM format (Asia/Dhaka). */
 export function currentMonthlyPeriod(date = new Date()) {
@@ -453,6 +487,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
   if (actor?.role === ROLES.MEMBER && String(due.member) !== String(actor.memberId)) {
     throw ApiError.forbidden('You can only pay your own savings dues.', 'DUE_NOT_OWNED');
   }
+  assertMemberMayPay(due, actor);
   if (due.status === SAVINGS_DUE_STATUS.PAID) {
     throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
   }
