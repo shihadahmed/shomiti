@@ -4,6 +4,9 @@ import * as expenseService from '../services/expense.service.js';
 export const list = asyncHandler(async (req, res) => {
   const result = await expenseService.listExpenses({
     ...req.query,
+    expenseDateFrom: req.query.expenseDateFrom,
+    expenseDateTo: req.query.expenseDateTo,
+    paymentSource: req.query.paymentSource,
     userId: req.user._id,
     userRole: req.user.role,
   });
@@ -11,7 +14,11 @@ export const list = asyncHandler(async (req, res) => {
 });
 
 export const create = asyncHandler(async (req, res) => {
-  const expense = await expenseService.createExpense(req.body, req.user, req);
+  const expense = await expenseService.createExpense({
+    ...req.body,
+    expenseDate: req.body.expenseDate,
+    voucherNo: req.body.voucherNo,
+  }, req.user, req);
   res.status(201).json({ success: true, data: { expense } });
 });
 
