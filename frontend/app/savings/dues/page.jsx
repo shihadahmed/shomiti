@@ -11,6 +11,7 @@ import PaymentSlipField, { validateSlipFile } from '@/components/payments/Paymen
 import { toast } from 'react-toastify';
 import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, formatMoney, formatDate, StatusBadge, Pagination, SearchInput, FilterBar, Modal } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
+import { MonthlyPeriodSelector } from '@/components/savings/MonthlyPeriodSelector';
 
 const SAVINGS_TYPES = [
   { value: '', label: 'All' },
@@ -46,6 +47,10 @@ export default function DuesPage() {
   const [slipFile, setSlipFile] = useState(null);
   const [payErrors, setPayErrors] = useState({});
   const [paySubmitting, setPaySubmitting] = useState(false);
+
+  // Multi-month selector
+  const [showMultiMonthSelector, setShowMultiMonthSelector] = useState(false);
+  const [selectedMemberForMulti, setSelectedMemberForMulti] = useState(null);
 
   const queryParams = {
     page,
@@ -100,6 +105,27 @@ export default function DuesPage() {
     setPayForm({ method: 'cash', providerRef: '', senderNumber: '', bankName: '', note: '' });
     setSlipFile(null);
     setPayErrors({});
+  };
+
+  const openMultiMonthSelector = (member) => {
+    if (member) {
+      setSelectedMemberForMulti(member);
+      setShowMultiMonthSelector(true);
+    } else {
+      // If no member passed, could open a member search first
+      // For now, just show a toast to select a member from the table
+      toast.info(tr('savings.selectMemberForMulti') || 'Please click on a member row to select them for multi-month entry');
+    }
+  };
+
+  const closeMultiMonthSelector = () => {
+    setShowMultiMonthSelector(false);
+    setSelectedMemberForMulti(null);
+  };
+
+  const handleMultiMonthSuccess = () => {
+    reload();
+    closeMultiMonthSelector();
   };
 
   const handlePay = async (e) => {
@@ -199,6 +225,12 @@ export default function DuesPage() {
         subtitle={tr('savings.dueSubtitle')}
         actions={
           <>
+            {user?.permissions?.includes('savings.manual_entry_all') && (
+              <Button variant="secondary" onClick={() => openMultiMonthSelector(null)}>
+                <Icon name="plus" className="h-4 w-4" />
+                {tr('savings.recordPayment')} Multiple
+              </Button>
+            )}
             <Button variant="secondary" onClick={generateDues}>
               <Icon name="refresh" className="h-4 w-4" />
               {tr('savings.generateDues')}
@@ -274,7 +306,8 @@ export default function DuesPage() {
                     <tr key={due._id} className={`tr-hover ${due.status === 'overdue' ? 'bg-red-50/30' : ''}`}>
                       <td className="td font-mono text-brand-900">{due.dueNo}</td>
                       <td className="td text-brand-700">{due.period}</td>
-                      <td className="td font-medium text-brand-900">
+                      <td className="td font-medium text-brand-900 cursor-pointer hover:underline"
+                          onClick={() => user?.permissions?.includes('savings.manual_entry_all') && due.member?._id && openMultiMonthSelector(due.member)}>
                         {lang === 'bn' && due.member?.fullNameBn ? due.member.fullNameBn : due.member?.fullName || '-'}
                         <br />
                         <span className="text-xs text-brand-500 font-mono">{due.member?.code}</span>
@@ -330,6 +363,14 @@ export default function DuesPage() {
         onSlipChange={setSlipFile}
         submitting={paySubmitting}
         onSubmit={handlePay}
+      />
+
+      <MonthlyPeriodSelector
+        memberId={selectedMemberForMulti?._id}
+        memberName={selectedMemberForMulti?.fullName}
+        memberCode={selectedMemberForMulti?.code}
+        onClose={closeMultiMonthSelector}
+        onSuccess={handleMultiMonthSuccess}
       />
     </AppShell>
   );

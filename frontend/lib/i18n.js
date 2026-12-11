@@ -710,6 +710,7 @@ const en = {
   'savings.paymentDate': 'Payment Date',
   'savings.paymentDateHint': 'Actual date the payment was made (for historical entries)',
   'savings.selectMonthRequired': 'Select at least one unpaid month.',
+  'savings.selectMemberForMulti': 'Click a member row to select them for multi-month entry',
 
   // Half-Yearly Manual Entry
   'savings.halfYearlyManualEntry': 'Manual Half-Yearly Savings Entry',
@@ -2283,6 +2284,7 @@ const bn = {
   'savings.paymentDate': 'payment tarikh',
   'savings.paymentDateHint': 'payment dewar asole tarikh (oitihashik entry-r jonno)',
   'savings.selectMonthRequired': 'kompakse ekti onpaid mas nibechon korun.',
+  'savings.selectMemberForMulti': 'table theke member click korun multi-month entry-r jonno',
 
   // Half-Yearly Manual Entry
   'savings.halfYearlyManualEntry': 'manual ardhabarshik sonchoy entry',
