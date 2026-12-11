@@ -58,11 +58,15 @@ export default function MemberProfilePage() {
   // The API returns the linked login account next to the member record.
   const memberUser = memberResponse?.user || member?.user || null;
 
-  const { data: savingsData } = useApi(
-    `/members/${memberId}/savings`,
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const canManualEntry = hasPermission('savings.manual_entry_all');
+
+  const { data: monthlyData, loading: monthlyLoading, error: monthlyError } = useApi(
+    `/savings/members/${memberId}/monthly`,
     undefined,
-    { enabled: isAuthenticated && activeTab === 'savings' }
+    { enabled: isAuthenticated && activeTab === 'savings' },
   );
+  const monthlyDues = monthlyData?.monthly?.periods || [];
 
   const { data: paymentsData } = useApi(
     `/members/${memberId}/payments`,
@@ -115,39 +119,83 @@ export default function MemberProfilePage() {
   }
 
   const renderSavings = () => {
-    const accounts = savingsData?.items || savingsData?.accounts || [];
-    const account = accounts[0];
-    if (!account) {
-      return (
-        <EmptyState
-          icon="wallet"
-          title={tr('members.noSavingsAccount')}
-          description={tr('members.noSavingsAccountDesc')}
-        />
-      );
-    }
+    const accounts = memberResponse?.accounts || [];
+    const totalBalancePaisa = accounts.reduce((sum, account) => sum + (account.balancePaisa || 0), 0);
+    const monthlyDuesFromState = monthlyDues || [];
+
+    // Monthly Dues Card
     return (
       <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
-            <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.accountNumber')}</p>
-            <p className="mt-1 font-mono text-lg font-bold text-brand-900">{account.accountNo || '—'}</p>
-          </div>
-          <div className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
-            <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.schemeType')}</p>
-            <p className="mt-1 font-medium text-brand-900">{account.scheme?.name || account.type || 'Standard'}</p>
-          </div>
-          <div className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
-            <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.currentBalance')}</p>
-            <p className="mt-1 font-mono text-lg font-bold text-emerald-700">{formatMoney(account.currentBalance || 0)}</p>
-          </div>
-          <div className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
-            <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.totalDeposited')}</p>
-            <p className="mt-1 font-mono text-lg font-bold text-brand-900">{formatMoney(account.totalDeposited || 0)}</p>
-          </div>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-xs">
+          <h3 className="font-semibold text-amber-900">{tr('members.monthlyDues')}</h3>
+          {monthlyLoading && <LoadingSpinner size="sm" />}
+          {monthlyError && <p className="text-sm text-rose-600">{monthlyError}</p>}
+          {!monthlyLoading && !monthlyError && monthlyDuesFromState.length === 0 && (
+            <p className="text-sm text-amber-700">{tr('members.monthlyDuesEmpty')}</p>
+          )}
+          {!monthlyLoading && !monthlyError && monthlyDuesFromState.length > 0 && (
+            <ul className="mt-3 divide-y divide-amber-200/60">
+              {monthlyDuesFromState.map((entry) => (
+                <li key={entry.period} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="font-mono text-sm text-amber-900">{entry.period}</span>
+                  <span className="text-xs font-semibold uppercase text-amber-700">{tr(`savings.${entry.status}`)}</span>
+                  <span className="font-mono text-sm font-bold text-amber-900">{formatMoney(entry.totalPaisa)}</span>
+                  {canManualEntry && (
+                    <button
+                      type="button"
+                      className="btn-primary text-xs px-3 py-1.5"
+                      onClick={() => openManualEntry(entry.period)}
+                    >
+                      {tr('members.recordPayment')}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
+
+        {/* Account Cards */}
+        {accounts.length > 0 && (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {accounts.map((account) => (
+              <div key={account._id || account.accountNo} className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
+                <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.accountNumber')}</p>
+                <p className="mt-1 font-mono text-lg font-bold text-brand-900">{account.accountNo || '—'}</p>
+                <div className="mt-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.schemeType')}</p>
+                  <p className="mt-1 font-medium text-brand-900">{account.scheme?.name || account.type || 'Standard'}</p>
+                </div>
+                <div className="mt-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.currentBalance')}</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-emerald-700">{formatMoney(account.balancePaisa || 0)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!accounts.length > 0 && (
+          <EmptyState
+            icon="wallet"
+            title={tr('members.noSavingsAccount')}
+            description={tr('members.noSavingsAccountDesc')}
+          />
+        )}
+
+        {/* Total Balance Card */}
+        {accounts.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
+            <p className="text-xs font-semibold uppercase tracking-wider text-brand-500">{tr('members.totalBalance')}</p>
+            <p className="mt-1 font-mono text-lg font-bold text-brand-900">{formatMoney(totalBalancePaisa)}</p>
+          </div>
+        )}
       </div>
     );
+  };
+
+  const openManualEntry = (period) => {
+    router.push(`/savings?manual=1&memberId=${member._id}&memberName=${encodeURIComponent(member.fullName || member.fullNameBn || member.code || '')}&period=${period}`);
   };
 
   const renderPayments = () => {
