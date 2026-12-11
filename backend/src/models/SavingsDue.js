@@ -11,6 +11,10 @@ const savingsDueSchema = new mongoose.Schema(
     lateFeePaisa: { type: Number, default: 0, min: 0 },
     lateFeePercent: { type: Number, min: 0, max: 100 },
     totalDuePaisa: { type: Number, required: true, min: 0 },
+    lateFeeWaived: { type: Boolean, default: false, index: true },
+    lateFeeWaivedPaisa: { type: Number, default: 0, min: 0 },
+    lateFeeWaivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    lateFeeWaivedAt: Date,
     dueDate: { type: Date, required: true, index: true },
     status: {
       type: String,

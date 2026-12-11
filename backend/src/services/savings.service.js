@@ -218,6 +218,7 @@ export async function refreshOverdueDues(referenceDate = new Date(), { rules, no
   const overdue = await SavingsDue.find({
     status: SAVINGS_DUE_STATUS.DUE,
     dueDate: { $lt: referenceDate },
+    lateFeeWaived: { $ne: true },
   }).select('_id member dueNo savingsType period principalPaisa lateFeePercent');
 
   if (!overdue.length) return 0;
@@ -236,7 +237,7 @@ export async function refreshOverdueDues(referenceDate = new Date(), { rules, no
   await SavingsDue.bulkWrite(
     changes.map(({ due, lateFeePercent, lateFeePaisa, totalDuePaisa }) => ({
       updateOne: {
-        filter: { _id: due._id, status: SAVINGS_DUE_STATUS.DUE },
+        filter: { _id: due._id, status: SAVINGS_DUE_STATUS.DUE, lateFeeWaived: { $ne: true } },
         update: {
           $set: {
             status: SAVINGS_DUE_STATUS.OVERDUE,
@@ -309,7 +310,7 @@ export async function ensureSavingsDue(
   const existing = await SavingsDue.findOne({ member: memberId, savingsType, period }).session(session || null);
   if (existing) {
     // Update late fee only for dues that are transitioning to overdue.
-    if (existing.status === SAVINGS_DUE_STATUS.DUE && new Date() > existing.dueDate) {
+    if (existing.lateFeeWaived !== true && existing.status === SAVINGS_DUE_STATUS.DUE && new Date() > existing.dueDate) {
       const lateFeePercent = existing.lateFeePercent ?? effectiveRules.lateFeePercent;
       existing.lateFeePercent = lateFeePercent;
       existing.lateFeePaisa = calculateLateFee(existing.principalPaisa, lateFeePercent);
@@ -460,7 +461,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
 
   // Recalculate the late fee if the due date has already passed, keeping the
   // percentage that was captured when the due was generated.
-  if (due.status === SAVINGS_DUE_STATUS.DUE && new Date() > due.dueDate) {
+  if (due.lateFeeWaived !== true && due.status === SAVINGS_DUE_STATUS.DUE && new Date() > due.dueDate) {
     let lateFeePercent = due.lateFeePercent;
     if (lateFeePercent === undefined || lateFeePercent === null) {
       lateFeePercent = settingsRules(await getSavingsSettings()).lateFeePercent;

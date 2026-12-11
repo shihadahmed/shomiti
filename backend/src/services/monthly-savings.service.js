@@ -204,7 +204,7 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
     member: member._id,
     savingsType: SAVINGS_TYPES.MONTHLY,
   })
-    .select('period status dueNo')
+    .select('period status dueNo lateFeeWaived lateFeeWaivedPaisa')
     .lean();
 
   const dueIds = dueRows.map((row) => row._id);
@@ -243,9 +243,13 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
   const state = await getMonthlySavingsState(memberId, { now });
   const periodEntry = state.periods.find((p) => p.period === period);
   if (!periodEntry) {
-    const existing = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
-    if (existing) {
+    const paidExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
+    if (paidExisting) {
       throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
+    }
+    const cancelledExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.CANCELLED });
+    if (cancelledExisting) {
+      throw ApiError.conflict('This month has been cancelled.', 'DUE_CANCELLED');
     }
     throw ApiError.badRequest('That month is not payable for this member.', 'PERIOD_NOT_PAYABLE');
   }
@@ -272,6 +276,7 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
           member: memberId,
           savingsType: SAVINGS_TYPES.MONTHLY,
           period,
+          lateFeeWaived: false,
           createdBy: actor._id,
         },
       },
@@ -331,7 +336,7 @@ export async function payMonthlySaving(period, payload, actor, req, { idempotenc
 
 /**
  * Removes obsolete unpaid monthly SavingsDue rows that have no pending payments.
- * Keeps paid, cancelled, and rows with pending payments.
+ * Keeps paid, cancelled, waived, and rows with pending payments.
  */
 export async function removeObsoleteMonthlyDues() {
   const pendingDueIds = await Payment.find({
@@ -342,6 +347,7 @@ export async function removeObsoleteMonthlyDues() {
   const result = await SavingsDue.deleteMany({
     savingsType: 'monthly',
     status: { $in: ['due', 'overdue'] },
+    lateFeeWaived: { $ne: true },
     _id: { $nin: pendingDueIds },
   });
 
