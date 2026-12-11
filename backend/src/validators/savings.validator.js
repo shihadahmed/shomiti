@@ -194,3 +194,28 @@ export const createManualEntryRules = [
   body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
   body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
 ];
+
+export const createManualHalfYearlyEntryRules = [
+  body('memberId').isMongoId().withMessage('validation.identifier'),
+  body('period').matches(/^\d{4}-H[12]$/).withMessage('validation.period'),
+  body('amount').optional({ values: 'falsy' }).custom((value) => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('validation.amount');
+    return true;
+  }),
+  body('waiveLateFee').optional().isBoolean().toBoolean(),
+  body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
+  body('paidAt').optional().isISO8601().withMessage('validation.date'),
+  body('providerRef').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('senderNumber').optional({ values: 'falsy' }).trim().isLength({ max: 30 }),
+  body('bankName').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
+  body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
+];
+
+export const historicalDuesRules = [
+  query('page').optional().isInt({ min: 1 }).toInt(),
+  query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
+  query('search').optional().trim(),
+  query('period').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
+  query('startPeriod').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
+];
