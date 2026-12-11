@@ -14,10 +14,19 @@ export const list = asyncHandler(async (req, res) => {
 });
 
 export const create = asyncHandler(async (req, res) => {
+  const payload = { ...req.body };
+  if (req.file) {
+    payload.attachment = {
+      storedName: req.file.filename,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+    };
+  }
   const expense = await expenseService.createExpense({
-    ...req.body,
-    expenseDate: req.body.expenseDate,
-    voucherNo: req.body.voucherNo,
+    ...payload,
+    expenseDate: payload.expenseDate,
+    voucherNo: payload.voucherNo,
   }, req.user, req);
   res.status(201).json({ success: true, data: { expense } });
 });

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
 import { requireRoles, requireStaff } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
+import { uploadSlipSingle } from '../middleware/upload.js';
 import { ROLES } from '../config/constants.js';
 import {
   createExpenseRules,
@@ -23,6 +24,7 @@ router.get('/categories', expenseController.categories);
 router.post(
   '/',
   requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER, ROLES.GENERAL_SECRETARY),
+  uploadSlipSingle('attachment'),
   createExpenseRules,
   validate,
   expenseController.create,
