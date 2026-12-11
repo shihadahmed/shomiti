@@ -4,7 +4,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost, apiPatch } from '@/lib/useApi';
+import { useApi, apiPost, apiPatch, apiUpload } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import { toast } from 'react-toastify';
 import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, formatMoney, formatDate, StatusBadge, Pagination, SearchInput, FilterBar, Modal } from '@/components/ui/common';
@@ -38,6 +38,11 @@ export default function ExpensesPage() {
   const [formErrors, setFormErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [categories, setCategories] = useState([]);
+  
+  // New filter states
+  const [expenseDateFrom, setExpenseDateFrom] = useState('');
+  const [expenseDateTo, setExpenseDateTo] = useState('');
+  const [paymentSourceFilter, setPaymentSourceFilter] = useState('');
 
   const queryParams = {
     page,
@@ -45,6 +50,9 @@ export default function ExpensesPage() {
     search: search || undefined,
     status: statusFilter,
     category: categoryFilter || undefined,
+    expenseDateFrom: expenseDateFrom || undefined,
+    expenseDateTo: expenseDateTo || undefined,
+    paymentSource: paymentSourceFilter || undefined,
   };
 
   const { data, loading, error, reload } = useApi('/expenses', queryParams, {
@@ -94,8 +102,12 @@ export default function ExpensesPage() {
       category: expense.category || '',
       amount: expense.amount || '',
       paymentMethod: expense.paymentMethod || 'cash',
+      paymentSource: expense.paymentMethod || 'cash',
       payee: expense.payee || '',
+      expenseDate: expense.expenseDate ? new Date(expense.expenseDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+      voucherNo: expense.voucherNo || '',
       description: expense.description || '',
+      attachment: null,
     });
     setFormErrors({});
     setShowModal(true);
@@ -140,14 +152,30 @@ export default function ExpensesPage() {
         category: form.category,
         amount: form.amount,
         paymentMethod: form.paymentMethod,
+        paymentSource: form.paymentSource,
         payee: form.payee,
+        expenseDate: form.expenseDate,
+        voucherNo: form.voucherNo,
         description: form.description,
       };
 
       if (editingExpense) {
+        // For editing, use apiPatch with JSON (attachment not supported in edit)
         await apiPatch(`/expenses/${editingExpense._id}`, payload);
       } else {
-        await apiPost('/expenses', payload);
+        // For creating, use FormData if there's an attachment
+        if (form.attachment) {
+          const formData = new FormData();
+          Object.entries(payload).forEach(([key, value]) => {
+            if (value !== undefined && value !== null) {
+              formData.append(key, value);
+            }
+          });
+          formData.append('attachment', form.attachment);
+          await apiUpload('/expenses', formData);
+        } else {
+          await apiPost('/expenses', payload);
+        }
       }
 
       toast.success(editingExpense ? tr('toast.updated') : tr('toast.created'));
@@ -207,6 +235,32 @@ export default function ExpensesPage() {
             onChange={(e) => setCategoryFilter(e.target.value)}
             options={categories.map(c => ({ value: c.category, label: c.category }))}
             className="w-[200px]"
+          />
+          <Input
+            type="date"
+            value={expenseDateFrom}
+            onChange={(e) => setExpenseDateFrom(e.target.value)}
+            placeholder={tr('expenses.filter.expenseDateFrom')}
+            className="w-[160px]"
+          />
+          <Input
+            type="date"
+            value={expenseDateTo}
+            onChange={(e) => setExpenseDateTo(e.target.value)}
+            placeholder={tr('expenses.filter.expenseDateTo')}
+            className="w-[160px]"
+          />
+          <Select
+            value={paymentSourceFilter}
+            onChange={(e) => setPaymentSourceFilter(e.target.value)}
+            options={[
+              { value: '', label: tr('common.all') },
+              { value: 'cash', label: tr('expenses.paymentSource.cash') },
+              { value: 'bank_transfer', label: tr('expenses.paymentSource.bank') },
+              { value: 'bkash', label: tr('expenses.paymentSource.mobile') },
+              { value: 'nagad', label: tr('expenses.paymentSource.mobile') },
+            ]}
+            className="w-[180px]"
           />
         </FilterBar>
       </form>
@@ -283,6 +337,16 @@ export default function ExpensesPage() {
                               {tr('approvals.review')}
                             </button>
                           )}
+                          {expense.status === 'approved' && (
+                            <a
+                              href={`/api/expenses/${expense._id}/voucher`}
+                              className="btn-icon h-8 w-8 text-brand-500 hover:bg-brand-100"
+                              aria-label={tr('expenses.voucherTitle') || 'Download Voucher'}
+                              title={tr('expenses.voucherTitle') || 'Download Voucher'}
+                            >
+                              <Icon name="download" className="h-4 w-4" />
+                            </a>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -316,8 +380,12 @@ function initialForm() {
     category: '',
     amount: '',
     paymentMethod: 'cash',
+    paymentSource: 'cash',
     payee: '',
+    expenseDate: new Date().toISOString().split('T')[0],
+    voucherNo: '',
     description: '',
+    attachment: null,
   };
 }
 
@@ -352,6 +420,25 @@ function ExpenseModal({ open, onClose, title, form, errors, onChange, categories
               placeholder={tr('expenses.selectCategory')}
             />
             <Input
+              label={tr('expenses.expenseDate')}
+              type="date"
+              value={form.expenseDate}
+              onChange={(e) => onChange({ ...form, expenseDate: e.target.value })}
+              required
+            />
+            <Select
+              label={tr('expenses.paymentSource')}
+              value={form.paymentSource}
+              onChange={(e) => onChange({ ...form, paymentSource: e.target.value, paymentMethod: e.target.value })}
+              required
+              options={[
+                { value: 'cash', label: tr('expenses.paymentSource.cash') },
+                { value: 'bank_transfer', label: tr('expenses.paymentSource.bank') },
+                { value: 'bkash', label: tr('expenses.paymentSource.mobile') },
+                { value: 'nagad', label: tr('expenses.paymentSource.mobile') },
+              ]}
+            />
+            <Input
               label={tr('expenses.amount')}
               type="number"
               step="0.01"
@@ -361,24 +448,24 @@ function ExpenseModal({ open, onClose, title, form, errors, onChange, categories
               error={errors.amount}
               required
             />
-            <Select
-              label={tr('expenses.paymentMethod')}
-              value={form.paymentMethod}
-              onChange={(e) => onChange({ ...form, paymentMethod: e.target.value })}
-              required
-              options={[
-                { value: 'cash', label: tr('method.cash') },
-                { value: 'bkash', label: tr('method.bkash') },
-                { value: 'nagad', label: tr('method.nagad') },
-                { value: 'rocket', label: tr('method.rocket') },
-                { value: 'bank_transfer', label: tr('method.bank_transfer') },
-              ]}
+            <Input
+              label={tr('expenses.voucherNo')}
+              value={form.voucherNo}
+              onChange={(e) => onChange({ ...form, voucherNo: e.target.value })}
+              placeholder={tr('expenses.voucherNoPlaceholder')}
             />
             <Input
-              label={tr('expenses.payee')}
+              label={tr('expenses.paidTo')}
               value={form.payee}
               onChange={(e) => onChange({ ...form, payee: e.target.value })}
             />
+            <Input
+              label={tr('expenses.attachment')}
+              type="file"
+              accept=".jpg,.jpeg,.png,.pdf"
+              onChange={(e) => onChange({ ...form, attachment: e.target.files[0] })}
+            />
+            <p className="text-xs text-brand-500">{tr('expenses.attachmentHint')}</p>
             <Input
               label={tr('expenses.description')}
               value={form.description}
