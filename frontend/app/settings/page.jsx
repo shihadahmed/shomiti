@@ -23,6 +23,7 @@ import {
   Pagination,
   Input,
   Alert,
+  Select,
 } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
@@ -33,6 +34,7 @@ export default function SettingsPage() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const logout = useAuthStore((state) => state.logout);
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -45,6 +47,7 @@ export default function SettingsPage() {
     halfYearlyPrincipal: '',
     monthlyDueDay: '20',
     lateFeePercent: '5',
+    savingsStartPeriod: '',
   };
 
   function toSavingsForm(settings) {
@@ -54,6 +57,7 @@ export default function SettingsPage() {
       halfYearlyPrincipal: String((settings.halfYearlyPrincipalPaisa || 0) / 100),
       monthlyDueDay: String(settings.monthlyDueDay ?? 20),
       lateFeePercent: String(settings.lateFeePercent ?? 5),
+      savingsStartPeriod: settings.savingsStartPeriod || '',
     };
   }
 
@@ -63,7 +67,8 @@ export default function SettingsPage() {
     { enabled: isAuthenticated && activeTab === 'audit' }
   );
 
-  const canManageSavings = hasRole('super_admin') || hasRole('treasurer');
+  const canManageSavings = hasPermission('savings.configure') || hasPermission('savings.manual_entry_all');
+  const canConfigureRates = hasPermission('savings.configure');
   const { data: savingsData, loading: savingsLoading, error: savingsError, reload: reloadSavings } = useApi(
     '/savings/settings',
     undefined,
@@ -169,6 +174,7 @@ export default function SettingsPage() {
             error={savingsError}
             reload={reloadSavings}
             canManage={canManageSavings}
+            canConfigureRates={canConfigureRates}
           />
         )}
 
@@ -449,12 +455,39 @@ function SavingsConfigSection({
   error,
   reload,
   canManage,
+  canConfigureRates,
 }) {
-  const { tr } = useLang();
+  const { tr, lang } = useLang();
 
   if (!canManage) return null;
 
+  const currentYear = Number(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka', year: 'numeric',
+  }).format(new Date()));
+  const currentMonth = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka', month: '2-digit',
+  }).format(new Date());
+  const [formYear, formMonth] = String(form.savingsStartPeriod || '').split('-');
+  const startYear = formYear || String(currentYear);
+  const startMonth = formMonth || currentMonth;
+
+  const years = Array.from({ length: currentYear - 2000 + 1 }, (_, i) => String(2000 + i));
+
+  const monthFormatter = new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', { month: 'long' });
+  const MONTH_OPTIONS = Array.from({ length: 12 }, (_, index) => ({
+    value: String(index + 1).padStart(2, '0'),
+    label: monthFormatter.format(new Date(2024, index, 1)),
+  }));
+
   const update = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
+
+  const updateStartPeriod = (year, month) => {
+    setForm((prev) => ({ ...prev, savingsStartPeriod: `${year}-${month}` }));
+  };
+
+  const clearStartPeriod = () => {
+    setForm((prev) => ({ ...prev, savingsStartPeriod: '' }));
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -465,27 +498,33 @@ function SavingsConfigSection({
     const dueDay = Number(form.monthlyDueDay);
     const lateFee = Number(form.lateFeePercent);
 
-    if (!Number.isFinite(monthly) || monthly <= 0 || !Number.isFinite(halfYearly) || halfYearly <= 0) {
-      setFormError(tr('error.validation'));
-      return;
-    }
-    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
-      setFormError(tr('savings.dueDayHint'));
-      return;
-    }
-    if (!Number.isFinite(lateFee) || lateFee < 0 || lateFee > 100) {
-      setFormError(tr('error.validation'));
-      return;
+    if (canConfigureRates) {
+      if (!Number.isFinite(monthly) || monthly <= 0 || !Number.isFinite(halfYearly) || halfYearly <= 0) {
+        setFormError(tr('error.validation'));
+        return;
+      }
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
+        setFormError(tr('savings.dueDayHint'));
+        return;
+      }
+      if (!Number.isFinite(lateFee) || lateFee < 0 || lateFee > 100) {
+        setFormError(tr('error.validation'));
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
-      await apiPatch('/savings/settings', {
-        monthlyPrincipalPaisa: Math.round(monthly * 100),
-        halfYearlyPrincipalPaisa: Math.round(halfYearly * 100),
-        monthlyDueDay: dueDay,
-        lateFeePercent: lateFee,
-      });
+      const payload = {
+        savingsStartPeriod: form.savingsStartPeriod || null,
+      };
+      if (canConfigureRates) {
+        payload.monthlyPrincipalPaisa = Math.round(monthly * 100);
+        payload.halfYearlyPrincipalPaisa = Math.round(halfYearly * 100);
+        payload.monthlyDueDay = dueDay;
+        payload.lateFeePercent = lateFee;
+      }
+      await apiPatch('/savings/settings', payload);
       toast.success(tr('savings.configSaved'));
       reload({ quiet: true });
     } catch (submitError) {
@@ -529,7 +568,8 @@ function SavingsConfigSection({
             value={form.monthlyPrincipal}
             onChange={update('monthlyPrincipal')}
             hint={tr('savings.principalHint')}
-            required
+            disabled={!canConfigureRates}
+            required={canConfigureRates}
           />
           <Input
             label={tr('savings.halfYearlyPrincipal')}
@@ -540,7 +580,8 @@ function SavingsConfigSection({
             value={form.halfYearlyPrincipal}
             onChange={update('halfYearlyPrincipal')}
             hint={tr('savings.principalHint')}
-            required
+            disabled={!canConfigureRates}
+            required={canConfigureRates}
           />
           <Input
             label={tr('savings.monthlyDueDay')}
@@ -552,7 +593,8 @@ function SavingsConfigSection({
             value={form.monthlyDueDay}
             onChange={update('monthlyDueDay')}
             hint={tr('savings.dueDayHint')}
-            required
+            disabled={!canConfigureRates}
+            required={canConfigureRates}
           />
           <Input
             label={tr('savings.lateFeePercent')}
@@ -564,7 +606,8 @@ function SavingsConfigSection({
             value={form.lateFeePercent}
             onChange={update('lateFeePercent')}
             hint={tr('savings.lateFeeHint')}
-            required
+            disabled={!canConfigureRates}
+            required={canConfigureRates}
           />
         </div>
         {formError && (
@@ -573,6 +616,39 @@ function SavingsConfigSection({
           </p>
         )}
       </FormSection>
+
+      {canConfigureRates ? (
+        <div className="sm:col-span-2 rounded-xl border border-brand-200 bg-brand-50/40 p-4">
+          <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+            <Select
+              label={tr('savings.startPeriodYear')}
+              value={startYear}
+              onChange={(event) => updateStartPeriod(event.target.value, startMonth)}
+              disabled={!canManage}
+            >
+              {years.map((year) => (
+                <option key={year} value={year}>{year}</option>
+              ))}
+            </Select>
+            <Select
+              label={tr('savings.startPeriodMonth')}
+              value={startMonth}
+              onChange={(event) => updateStartPeriod(startYear, event.target.value)}
+              disabled={!canManage}
+            >
+              {MONTH_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </Select>
+            <Button type="button" variant="secondary" onClick={clearStartPeriod} disabled={!form.savingsStartPeriod}>
+              {tr('savings.startPeriodClear')}
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-brand-600">{tr('savings.startPeriodHint')}</p>
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-brand-600">{tr('savings.startPeriodReadOnly')}</p>
+      )}
 
       <FormActions>
         <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')}>
