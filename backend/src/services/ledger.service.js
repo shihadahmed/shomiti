@@ -44,6 +44,7 @@ export async function postJournal({
   sourceId,
   postedBy,
   date = new Date(),
+  numberingDate = date,
   session,
 }) {
   if (!Array.isArray(lines) || lines.length < 2) {
@@ -90,7 +91,7 @@ export async function postJournal({
     );
   }
 
-  const entryNo = await nextDocNo('JV', 'journal-entry', { date });
+  const entryNo = await nextDocNo('JV', 'journal-entry', { date: numberingDate });
 
   const [entry] = await JournalEntry.create(
     [

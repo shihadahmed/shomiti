@@ -436,7 +436,7 @@ export async function generateDuesForPeriod(
 }
 
 /** Pay a SavingsDue - MUST pay full amount (principal + late fee) */
-export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey } = {}) {
+export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey, paidAt } = {}) {
   if (idempotencyKey) {
     const existing = await Payment.findOne({ idempotencyKey });
     if (existing) {
@@ -496,6 +496,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
     ? await storePaymentSlip(payload.slipFile, { memberId: due.member })
     : null;
 
+  const businessDate = paidAt || nowInDhaka();
   const session = await mongoose.startSession();
 
   try {
@@ -526,7 +527,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
             slipMimeType: slip?.mimeType || undefined,
             receiptNo: needsOfflineVerification ? undefined : receiptNo,
             createdBy: actor._id,
-            paidAt: needsOfflineVerification ? undefined : nowInDhaka(),
+            paidAt: needsOfflineVerification ? (paidAt || undefined) : businessDate,
             confirmedBy: needsOfflineVerification ? undefined : actor._id,
             confirmedAt: needsOfflineVerification ? undefined : nowInDhaka(),
           },
@@ -555,7 +556,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
             idempotencyKey: idempotencyKey || undefined,
             createdBy: actor._id,
             postedBy: needsOfflineVerification ? undefined : actor._id,
-            postedAt: needsOfflineVerification ? undefined : nowInDhaka(),
+            postedAt: needsOfflineVerification ? undefined : businessDate,
           },
         ],
         { session },
@@ -566,11 +567,11 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
 
       if (!needsOfflineVerification) {
         // Post to ledger immediately
-        await applyPosting({ txn, actor, session });
+        await applyPosting({ txn, actor, session, effectiveDate: businessDate });
 
         // Mark due as paid
         due.status = SAVINGS_DUE_STATUS.PAID;
-        due.paidAt = nowInDhaka();
+        due.paidAt = businessDate;
         due.payment = payment._id;
         await due.save({ session });
 
@@ -672,10 +673,11 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
       }
 
       // Approved - post to ledger
+      const effectiveDate = pmt.paidAt || nowInDhaka();
       pmt.status = PAYMENT_STATUS.CONFIRMED;
       pmt.confirmedBy = actor._id;
       pmt.confirmedAt = nowInDhaka();
-      pmt.paidAt = pmt.paidAt || nowInDhaka();
+      pmt.paidAt = effectiveDate;
 
       if (!pmt.receiptNo) {
         pmt.receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
@@ -685,7 +687,7 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
       // Post the transaction
       const txn = await SavingsTransaction.findById(pmt.transaction).session(session);
       if (txn) {
-        await applyPosting({ txn, actor, session });
+        await applyPosting({ txn, actor, session, effectiveDate });
         txn.receiptNo = pmt.receiptNo;
         await txn.save({ session });
       }
@@ -695,7 +697,7 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
         const due = await SavingsDue.findById(pmt.savingsDue).session(session);
         if (due) {
           due.status = SAVINGS_DUE_STATUS.PAID;
-          due.paidAt = nowInDhaka();
+          due.paidAt = effectiveDate;
           due.payment = pmt._id;
           await due.save({ session });
         }
@@ -723,7 +725,7 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
 }
 
 /** Apply posting to ledger (used internally) */
-async function applyPosting({ txn, actor, session }) {
+async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() }) {
   const account = await SavingsAccount.findById(txn.account).session(session);
   if (!account) throw ApiError.notFound('Savings account not found.', 'ACCOUNT_NOT_FOUND');
   if (account.status !== 'active') throw ApiError.conflict('Savings account is closed.', 'ACCOUNT_CLOSED');
@@ -744,9 +746,9 @@ async function applyPosting({ txn, actor, session }) {
   txn.status = TRANSACTION_STATUS.POSTED;
   txn.balanceAfterPaisa = account.balancePaisa;
   txn.postedBy = actor._id;
-  txn.postedAt = nowInDhaka();
+  txn.postedAt = effectiveDate;
   if (!txn.receiptNo) {
-    txn.receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
+    txn.receiptNo = await nextDocNo('RCP', 'receipt', { date: effectiveDate });
   }
   await txn.save({ session });
 
@@ -767,6 +769,8 @@ async function applyPosting({ txn, actor, session }) {
     sourceType: 'savings_transaction',
     sourceId: txn._id,
     postedBy: actor._id,
+    date: effectiveDate,
+    numberingDate: new Date(),
     session,
   });
 

@@ -199,6 +199,11 @@ export async function buildPaymentReceiptPdf(payment) {
     ],
   );
 
+  if (due.lateFeeWaived === true) {
+    doc.moveDown(0.5);
+    doc.fontSize(9).fillColor('#8a6d3b').text('Late fee waived — historical migration entry.');
+  }
+
   doc.moveDown(1);
   fieldGrid(doc, [
     { label: 'Payment method', value: METHOD_LABELS[payment.method] || payment.method },
