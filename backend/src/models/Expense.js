@@ -32,6 +32,8 @@ const expenseSchema = new mongoose.Schema(
       mimeType: String,
       size: Number,
     },
+    expenseDate: { type: Date, index: true },
+    voucherNo: { type: String, trim: true, maxlength: 100 },
     status: {
       type: String,
       enum: EXPENSE_STATUS_VALUES,
