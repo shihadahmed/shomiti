@@ -15,9 +15,11 @@ import {
   updateSavingsSettingsRules,
   createOfflinePaymentRules,
   createManualEntryRules,
+  createManualHalfYearlyEntryRules,
   listMemberPaymentsRules,
   payMonthlySavingsRules,
   memberMonthlyStateRules,
+  historicalDuesRules,
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
 import * as settingsController from '../controllers/savings-settings.controller.js';
@@ -65,6 +67,15 @@ router.post(
   savingsController.createManualEntry,
 );
 
+// Manual half-yearly savings entry for any member (requires savings.manual_entry_all permission)
+router.post(
+  '/manual-entry/half-yearly',
+  requirePermission('savings.manual_entry_all'),
+  createManualHalfYearlyEntryRules,
+  validate,
+  savingsController.createManualHalfYearlyEntry,
+);
+
 router.get(
   '/payments/:id/slip',
   dueIdParam,
@@ -108,6 +119,15 @@ router.patch(
   updateSavingsSettingsRules,
   validate,
   settingsController.updateSettings,
+);
+
+// Historical member dues (for Settings tab)
+router.get(
+  '/historical-dues',
+  requirePermission('savings.manual_entry_all'),
+  historicalDuesRules,
+  validate,
+  savingsController.getHistoricalDues,
 );
 
 // Staff monthly member endpoint

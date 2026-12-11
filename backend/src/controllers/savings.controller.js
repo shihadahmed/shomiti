@@ -100,6 +100,22 @@ export const createManualEntry = asyncHandler(async (req, res) => {
   });
 });
 
+export const createManualHalfYearlyEntry = asyncHandler(async (req, res) => {
+  const idempotencyKey = req.get('idempotency-key') || undefined;
+  const result = await savingsService.createManualHalfYearlyEntry(
+    req.body,
+    req.user,
+    req,
+    { idempotencyKey },
+  );
+
+  res.status(201).json({
+    success: true,
+    data: result,
+    message: 'Manual half-yearly savings entry created successfully.',
+  });
+});
+
 export const paymentSlip = asyncHandler(async (req, res) => {
   const file = await savingsService.getPaymentSlipFile(req.params.id, req.user);
   const disposition = req.query.download === '1' || req.query.download === 'true'
@@ -326,6 +342,11 @@ export const memberStatementPdf = asyncHandler(async (req, res) => {
   res.send(buffer);
 });
 
+export const getHistoricalDues = asyncHandler(async (req, res) => {
+  const result = await savingsService.getHistoricalMemberDues(req.query);
+  res.json({ success: true, data: result });
+});
+
 export default {
   listDues,
   myDues,
@@ -337,6 +358,7 @@ export default {
   myPayments,
   submitOfflinePayment,
   createManualEntry,
+  createManualHalfYearlyEntry,
   paymentSlip,
   paymentReceipt,
   generateDues,
@@ -350,4 +372,5 @@ export default {
   memberStatementExport,
   memberStatementPdf,
   payMonthlySaving,
+  getHistoricalDues,
 };
