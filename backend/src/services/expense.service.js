@@ -7,6 +7,7 @@ import { getPagination, paginationMeta } from '../utils/pagination.js';
 import { nextDocNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
+import { parseDhakaDateInput, dhakaCalendarDate } from '../utils/dhaka-date.js';
 import {
   ACCOUNT_CODES,
   PAYMENT_METHOD_ACCOUNTS,
@@ -63,6 +64,15 @@ export async function createExpense(payload, actor, req) {
     throw ApiError.badRequest('Amount must be a positive value.', 'AMOUNT_INVALID');
   }
 
+  // Parse and validate expenseDate (historical date support)
+  const parsedExpenseDate = payload.expenseDate ? parseDhakaDateInput(payload.expenseDate) : nowInDhaka();
+  // Validate not future
+  const today = dhakaCalendarDate(new Date());
+  const inputDay = dhakaCalendarDate(parsedExpenseDate);
+  if (inputDay > today) {
+    throw ApiError.badRequest('Expense date cannot be in the future.', 'INVALID_EXPENSE_DATE');
+  }
+
   const expenseNo = await nextDocNo('EXP', 'expense');
   const expense = await Expense.create({
     expenseNo,
@@ -73,6 +83,8 @@ export async function createExpense(payload, actor, req) {
     paymentMethod: payload.paymentMethod || 'cash',
     description: payload.description,
     attachment: payload.attachment,
+    expenseDate: parsedExpenseDate,
+    voucherNo: payload.voucherNo?.trim() || undefined,
     status: EXPENSE_STATUS.DRAFT,
     createdBy: actor._id,
   });
@@ -225,6 +237,7 @@ async function postExpenseToLedger(expense, actor, session) {
     sourceType: 'expense',
     sourceId: expense._id,
     postedBy: actor._id,
+    date: expense.expenseDate, // Use historical expense date
     session,
   });
 
@@ -253,6 +266,20 @@ export async function listExpenses(query = {}) {
       end.setHours(23, 59, 59, 999);
       filter.createdAt.$lte = end;
     }
+  }
+  // Historical expense date filters
+  if (query.expenseDateFrom || query.expenseDateTo) {
+    filter.expenseDate = {};
+    if (query.expenseDateFrom) filter.expenseDate.$gte = new Date(query.expenseDateFrom);
+    if (query.expenseDateTo) {
+      const end = new Date(query.expenseDateTo);
+      end.setHours(23, 59, 59, 999);
+      filter.expenseDate.$lte = end;
+    }
+  }
+  // Payment source filter (maps to paymentMethod)
+  if (query.paymentSource) {
+    filter.paymentMethod = query.paymentSource;
   }
 
   // If user is not super_admin, filter by their approval stage
