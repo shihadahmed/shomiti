@@ -117,7 +117,7 @@ export default function SettingsPage() {
     setHistoryLoading(true);
     try {
       const response = await apiGet('/savings/settings/history');
-      setConfigHistory(response.data?.history || []);
+      setConfigHistory(response.history || []);
     } catch (error) {
       console.error('Failed to fetch config history:', error);
       setConfigHistory([]);
