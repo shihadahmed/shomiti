@@ -20,7 +20,6 @@ import {
   TableRow,
   TableCell,
   TableBody,
-  Pagination,
   Input,
   Alert,
   Select,
@@ -42,33 +41,26 @@ export default function SettingsPage() {
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
   const [activeTab, setActiveTab] = useState('general');
-  const [auditPage, setAuditPage] = useState(1);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const emptySavingsForm = {
-    year: new Date().getFullYear().toString(),
+    year: '',
     monthlyPrincipal: '',
     halfYearlyPrincipal: '',
-    monthlyDueDay: '20',
-    lateFeePercent: '5',
+    monthlyDueDay: '',
+    lateFeePercent: '',
   };
 
   function toSavingsForm(settings) {
     if (!settings) return emptySavingsForm;
     return {
-      year: String(settings.year || new Date().getFullYear()),
-      monthlyPrincipal: String((settings.monthlyPrincipalPaisa || 0) / 100),
-      halfYearlyPrincipal: String((settings.halfYearlyPrincipalPaisa || 0) / 100),
-      monthlyDueDay: String(settings.monthlyDueDay ?? 20),
-      lateFeePercent: String(settings.lateFeePercent ?? 5),
+      year: String(settings.year || ''),
+      monthlyPrincipal: settings.monthlyPrincipalPaisa ? String(settings.monthlyPrincipalPaisa / 100) : '',
+      halfYearlyPrincipal: settings.halfYearlyPrincipalPaisa ? String(settings.halfYearlyPrincipalPaisa / 100) : '',
+      monthlyDueDay: settings.monthlyDueDay ? String(settings.monthlyDueDay) : '',
+      lateFeePercent: settings.lateFeePercent !== undefined ? String(settings.lateFeePercent) : '',
     };
   }
-
-  const { data: auditData, loading: auditLoading, error: auditError } = useApi(
-    '/audit',
-    { page: auditPage, limit: 20 },
-    { enabled: isAuthenticated && activeTab === 'audit' }
-  );
 
   const canManageSavings = hasPermission('savings.configure') || hasPermission('savings.manual_entry_all') || hasRole('super_admin', 'admin');
   const canConfigureRates = hasPermission('savings.configure');
