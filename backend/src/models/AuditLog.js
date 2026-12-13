@@ -4,6 +4,7 @@ const auditLogSchema = new mongoose.Schema(
   {
     actor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
     action: { type: String, required: true, trim: true, maxlength: 120, index: true },
+    summary: { type: String, trim: true, maxlength: 200 },
     entityType: { type: String, trim: true, maxlength: 80 },
     entityId: { type: mongoose.Schema.Types.ObjectId },
     before: mongoose.Schema.Types.Mixed,
