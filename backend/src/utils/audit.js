@@ -13,13 +13,19 @@ export function sanitizeSnapshot(value) {
 }
 
 export async function writeAudit(
-  { actor, action, entityType, entityId, before, after, req, session },
+  { actor, action, entityType, entityId, before, after, req, session, summary },
 ) {
+  // Mark request as already audited to prevent duplicate logging from middleware
+  if (req) {
+    req._auditLogged = true;
+  }
+
   const entry = new AuditLog({
     actor,
     action,
     entityType,
     entityId,
+    summary,
     before: sanitizeSnapshot(before),
     after: sanitizeSnapshot(after),
     ip: req?.ip,
