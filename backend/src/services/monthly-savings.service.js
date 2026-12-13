@@ -15,6 +15,11 @@ import { writeAudit } from '../utils/audit.js';
 import { paySavingsDue } from './savings.service.js';
 import { nowInDhaka } from './savings.service.js';
 
+/** Extract year from YYYY-MM period string. */
+function periodYear(period) {
+  return Number(String(period).split('-')[0]);
+}
+
 const DHAKA_TZ = 'Asia/Dhaka';
 /** Bangladesh has observed UTC+6 without DST since 2009. */
 const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
@@ -190,8 +195,10 @@ export function buildMonthlyState({
 /**
  * Loads a member's monthly due rows, pending payments and live settings,
  * then derives the current monthly obligation.
+ * If period is provided, uses the config for that period's year.
+ * Otherwise uses the latest active config.
  */
-export async function getMonthlySavingsState(memberId, { now = new Date(), rules } = {}) {
+export async function getMonthlySavingsState(memberId, { now = new Date(), rules, period } = {}) {
   assertObjectId(memberId, 'member');
 
   const member = await Member.findById(memberId);
@@ -199,7 +206,10 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
     throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
   }
 
-  const effectiveRules = rules || settingsRules(await getSavingsSettings());
+  // Determine which year's config to use
+  const targetYear = period ? periodYear(period) : undefined;
+  const effectiveRules = rules || settingsRules(await getSavingsSettings(targetYear));
+
   const dueRows = await SavingsDue.find({
     member: member._id,
     savingsType: SAVINGS_TYPES.MONTHLY,
@@ -237,10 +247,12 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
 /**
  * Ensures a monthly SavingsDue row exists for the member/period at live prices.
  * Creates or refreshes the row only when payment starts.
+ * Uses the config for the period's year to ensure historical rates are preserved.
  */
 export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null } = {}) {
   assertObjectId(memberId, 'member');
-  const state = await getMonthlySavingsState(memberId, { now });
+  // Fetch state using the period's year config
+  const state = await getMonthlySavingsState(memberId, { now, period });
   const periodEntry = state.periods.find((p) => p.period === period);
   if (!periodEntry) {
     const paidExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
@@ -258,7 +270,8 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
     throw ApiError.conflict('A payment for this month is already pending.', 'PAYMENT_ALREADY_PENDING');
   }
 
-  const effectiveRules = settingsRules(await getSavingsSettings());
+  // Use year-matched config for lateFeePercent
+  const effectiveRules = settingsRules(await getSavingsSettings(periodYear(period)));
   const principalPaisa = periodEntry.principalPaisa;
   const lateFeePaisa = periodEntry.lateFeePaisa;
   const lateFeePercent = effectiveRules.lateFeePercent;

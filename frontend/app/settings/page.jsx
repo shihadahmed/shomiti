@@ -45,6 +45,7 @@ export default function SettingsPage() {
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const emptySavingsForm = {
+    year: new Date().getFullYear().toString(),
     monthlyPrincipal: '',
     halfYearlyPrincipal: '',
     monthlyDueDay: '20',
@@ -54,6 +55,7 @@ export default function SettingsPage() {
   function toSavingsForm(settings) {
     if (!settings) return emptySavingsForm;
     return {
+      year: String(settings.year || new Date().getFullYear()),
       monthlyPrincipal: String((settings.monthlyPrincipalPaisa || 0) / 100),
       halfYearlyPrincipal: String((settings.halfYearlyPrincipalPaisa || 0) / 100),
       monthlyDueDay: String(settings.monthlyDueDay ?? 20),
@@ -69,15 +71,15 @@ export default function SettingsPage() {
 
   const canManageSavings = hasPermission('savings.configure') || hasPermission('savings.manual_entry_all') || hasRole('super_admin', 'admin');
   const canConfigureRates = hasPermission('savings.configure');
-  const { data: savingsData, loading: savingsLoading, error: savingsError, reload: reloadSavings } = useApi(
-    '/savings/settings',
-    undefined,
-    { enabled: isAuthenticated && canManageSavings && activeTab === 'savings' }
-  );
 
+  // Savings settings for selected year
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
   const [savingsForm, setSavingsForm] = useState(emptySavingsForm);
   const [savingsSubmitting, setSavingsSubmitting] = useState(false);
   const [savingsFormError, setSavingsFormError] = useState('');
+  const [configStatus, setConfigStatus] = useState('active'); // 'active' | 'inactive'
+  const [configHistory, setConfigHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // Manual entry modal state (shared with savings page)
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
@@ -103,8 +105,33 @@ export default function SettingsPage() {
   const [manualEntryError, setManualEntryError] = useState('');
   const [prefilledMember, setPrefilledMember] = useState(null);
 
+  // Fetch config for selected year
+  const { data: savingsData, loading: savingsLoading, error: savingsError, reload: reloadSavings } = useApi(
+    `/savings/settings?year=${selectedYear}`,
+    undefined,
+    { enabled: isAuthenticated && canManageSavings && activeTab === 'savings' }
+  );
+
+  // Fetch config history
+  const fetchConfigHistory = async () => {
+    setHistoryLoading(true);
+    try {
+      const response = await apiGet('/savings/settings/history');
+      setConfigHistory(response.data?.history || []);
+    } catch (error) {
+      console.error('Failed to fetch config history:', error);
+      setConfigHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
   useEffect(() => {
-    if (savingsData) setSavingsForm(toSavingsForm(savingsData.settings || savingsData));
+    if (savingsData) {
+      const settings = savingsData.settings || savingsData;
+      setSavingsForm(toSavingsForm(settings));
+      setConfigStatus(settings.status || 'active');
+    }
   }, [savingsData]);
 
   useEffect(() => {
@@ -123,6 +150,13 @@ export default function SettingsPage() {
       router.replace('/login');
     }
   }, [mounted, checking, isAuthenticated, router]);
+
+  // Fetch history when savings tab becomes active
+  useEffect(() => {
+    if (activeTab === 'savings' && canManageSavings) {
+      fetchConfigHistory();
+    }
+  }, [activeTab, canManageSavings]);
 
   const handleLogout = async () => {
     await logout();
@@ -335,6 +369,12 @@ export default function SettingsPage() {
               reload={reloadSavings}
               canManage={canManageSavings}
               canConfigureRates={canConfigureRates}
+              selectedYear={selectedYear}
+              setSelectedYear={setSelectedYear}
+              configStatus={configStatus}
+              configHistory={configHistory}
+              historyLoading={historyLoading}
+              fetchConfigHistory={fetchConfigHistory}
             />
           </div>
         )}
@@ -375,6 +415,8 @@ export default function SettingsPage() {
     </AppShell>
   );
 }
+
+// ... (keep GeneralSettingsView, ChangePasswordModal, AuditLogView as they are)
 
 function GeneralSettingsView({ onOpenPasswordModal, onLogout, currentLang, onSelectLang }) {
   const { tr } = useLang();
@@ -646,12 +688,31 @@ function SavingsConfigSection({
   reload,
   canManage,
   canConfigureRates,
+  selectedYear,
+  setSelectedYear,
+  configStatus,
+  configHistory,
+  historyLoading,
+  fetchConfigHistory,
 }) {
   const { tr } = useLang();
 
   if (!canManage) return null;
 
+  const currentYear = new Date().getFullYear();
+  const isCurrentYear = Number(selectedYear) === currentYear;
+  const isFutureYear = Number(selectedYear) > currentYear;
+  const isPastYear = Number(selectedYear) < currentYear;
+  const isViewingInactive = configStatus === 'inactive';
+
   const update = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
+
+  const handleYearChange = async (event) => {
+    const year = event.target.value;
+    setForm((prev) => ({ ...prev, year }));
+    setSelectedYear(year);
+    // The useApi hook will automatically refetch with the new year
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -677,9 +738,24 @@ function SavingsConfigSection({
       }
     }
 
+    // Validate year
+    const year = Number(form.year);
+    if (!year || !Number.isInteger(year) || year < 2020 || year > currentYear + 1) {
+      setFormError(tr('savings.configYearHint') || 'Valid year is required (2020 - ' + (currentYear + 1) + ')');
+      return;
+    }
+
+    // Prevent editing inactive (past) configurations
+    if (isViewingInactive && !isFutureYear) {
+      setFormError(tr('savings.configCannotEditPast'));
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const payload = {};
+      const payload = {
+        year,
+      };
       if (canConfigureRates) {
         payload.monthlyPrincipalPaisa = Math.round(monthly * 100);
         payload.halfYearlyPrincipalPaisa = Math.round(halfYearly * 100);
@@ -689,6 +765,7 @@ function SavingsConfigSection({
       await apiPatch('/savings/settings', payload);
       toast.success(tr('savings.configSaved'));
       reload({ quiet: true });
+      fetchConfigHistory();
     } catch (submitError) {
       setFormError(submitError?.response?.data?.message || submitError?.message || tr('error.generic'));
     } finally {
@@ -717,74 +794,163 @@ function SavingsConfigSection({
     );
   }
 
-  return (
-    <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
-      <FormSection title={tr('savings.configTitle')} description={tr('savings.configHint')}>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Input
-            label={tr('savings.monthlyPrincipal')}
-            type="number"
-            min="0"
-            step="0.01"
-            inputMode="decimal"
-            value={form.monthlyPrincipal}
-            onChange={update('monthlyPrincipal')}
-            hint={tr('savings.principalHint')}
-            disabled={!canConfigureRates}
-            required={canConfigureRates}
-          />
-          <Input
-            label={tr('savings.halfYearlyPrincipal')}
-            type="number"
-            min="0"
-            step="0.01"
-            inputMode="decimal"
-            value={form.halfYearlyPrincipal}
-            onChange={update('halfYearlyPrincipal')}
-            hint={tr('savings.principalHint')}
-            disabled={!canConfigureRates}
-            required={canConfigureRates}
-          />
-          <Input
-            label={tr('savings.monthlyDueDay')}
-            type="number"
-            min="1"
-            max="28"
-            step="1"
-            inputMode="numeric"
-            value={form.monthlyDueDay}
-            onChange={update('monthlyDueDay')}
-            hint={tr('savings.dueDayHint')}
-            disabled={!canConfigureRates}
-            required={canConfigureRates}
-          />
-          <Input
-            label={tr('savings.lateFeePercent')}
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            inputMode="decimal"
-            value={form.lateFeePercent}
-            onChange={update('lateFeePercent')}
-            hint={tr('savings.lateFeeHint')}
-            disabled={!canConfigureRates}
-            required={canConfigureRates}
-          />
-        </div>
-        {formError && (
-          <p className="mt-4 text-sm font-medium text-red-600" role="alert">
-            {formError}
-          </p>
-        )}
-      </FormSection>
+  const years = Array.from({ length: currentYear - 2020 + 2 }, (_, i) => String(2020 + i));
 
-      <FormActions>
-        <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')}>
-          {tr('common.save')}
-        </Button>
-      </FormActions>
-    </form>
+  return (
+    <div className="space-y-6">
+      {/* Configuration Form */}
+      <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
+        <FormSection title={tr('savings.configTitle')} description={tr('savings.configHint')}>
+          {/* Year Selector & Status Badge */}
+          <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="flex items-center gap-3">
+              <label className="text-sm font-medium text-brand-700 whitespace-nowrap">{tr('savings.configYearLabel')}</label>
+              <Select
+                value={selectedYear}
+                onChange={handleYearChange}
+                options={years.map(y => ({ value: y, label: y }))}
+                className="w-36"
+                disabled={submitting}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant={configStatus === 'active' ? 'success' : 'neutral'} className="text-sm">
+                {configStatus === 'active' ? tr('savings.active') : tr('savings.inactive')}
+              </Badge>
+              {isViewingInactive && !isFutureYear && (
+                <span className="text-xs text-brand-500">{tr('savings.configCannotEditPast')}</span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Input
+              label={tr('savings.monthlyPrincipal')}
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={form.monthlyPrincipal}
+              onChange={update('monthlyPrincipal')}
+              hint={tr('savings.principalHint')}
+              disabled={!canConfigureRates || isViewingInactive}
+              required={canConfigureRates}
+            />
+            <Input
+              label={tr('savings.halfYearlyPrincipal')}
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={form.halfYearlyPrincipal}
+              onChange={update('halfYearlyPrincipal')}
+              hint={tr('savings.principalHint')}
+              disabled={!canConfigureRates || isViewingInactive}
+              required={canConfigureRates}
+            />
+            <Input
+              label={tr('savings.monthlyDueDay')}
+              type="number"
+              min="1"
+              max="28"
+              step="1"
+              inputMode="numeric"
+              value={form.monthlyDueDay}
+              onChange={update('monthlyDueDay')}
+              hint={tr('savings.dueDayHint')}
+              disabled={!canConfigureRates || isViewingInactive}
+              required={canConfigureRates}
+            />
+            <Input
+              label={tr('savings.lateFeePercent')}
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              inputMode="decimal"
+              value={form.lateFeePercent}
+              onChange={update('lateFeePercent')}
+              hint={tr('savings.lateFeeHint')}
+              disabled={!canConfigureRates || isViewingInactive}
+              required={canConfigureRates}
+            />
+          </div>
+          {formError && (
+            <p className="mt-4 text-sm font-medium text-red-600" role="alert">
+              {formError}
+            </p>
+          )}
+        </FormSection>
+
+        <FormActions>
+          <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')} disabled={isViewingInactive && !isFutureYear}>
+            {tr('common.save')}
+          </Button>
+        </FormActions>
+      </form>
+
+      {/* Configuration History Table */}
+      <div className="card">
+        <div className="p-4 border-b border-brand-100 bg-brand-50/40">
+          <h4 className="text-sm font-bold text-brand-900">{tr('savings.configHistoryTitle')}</h4>
+          <p className="text-xs text-brand-500 mt-1">{tr('savings.configHistorySubtitle')}</p>
+        </div>
+
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configYear')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configMonthlyPrincipal')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configHalfYearlyPrincipal')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configDueDay')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configLateFee')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configStatus')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configEffectiveDate')}</TableCell>
+                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configDeactivatedAt')}</TableCell>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {historyLoading ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8">
+                    <LoadingSpinner size="sm" />
+                    <span className="ml-2 text-xs text-brand-500">{tr('common.loading')}</span>
+                  </TableCell>
+                </TableRow>
+              ) : configHistory.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-xs text-brand-500">
+                    {tr('common.noData') || 'No configuration history found'}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                configHistory.map((config) => (
+                  <TableRow key={config._id} className="tr-hover transition-colors">
+                    <TableCell className="font-mono text-brand-900 font-medium">{config.year}</TableCell>
+                    <TableCell className="font-mono text-brand-700">{(config.monthlyPrincipalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                    <TableCell className="font-mono text-brand-700">{(config.halfYearlyPrincipalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                    <TableCell className="font-mono text-brand-700">{config.monthlyDueDay}</TableCell>
+                    <TableCell className="font-mono text-brand-700">{config.lateFeePercent}%</TableCell>
+                    <TableCell>
+                      <Badge variant={config.status === 'active' ? 'success' : 'neutral'} className="text-xs">
+                        {config.status === 'active' ? tr('savings.active') : tr('savings.inactive')}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-brand-600 font-mono">
+                      {config.createdAt ? formatDate(config.createdAt) : '-'}
+                    </TableCell>
+                    <TableCell className="text-xs text-brand-600 font-mono">
+                      {config.deactivatedAt ? formatDate(config.deactivatedAt) : (config.status === 'active' ? '—' : '-')}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
   );
 }
 

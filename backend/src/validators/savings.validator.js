@@ -88,6 +88,19 @@ export const listDuesRules = [
 export const dueIdParam = [param('id').isMongoId().withMessage('validation.identifier')];
 
 export const updateSavingsSettingsRules = [
+  body('year')
+    .notEmpty()
+    .withMessage('validation.required')
+    .isInt({ min: 2020 })
+    .withMessage('validation.integer')
+    .toInt()
+    .custom((value, { req }) => {
+      const currentYear = new Date().getFullYear();
+      if (value > currentYear + 1) {
+        throw new Error('Year cannot be more than one year in the future');
+      }
+      return true;
+    }),
   body('monthlyPrincipalPaisa')
     .optional()
     .isInt({ min: 1 })

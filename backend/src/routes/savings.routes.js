@@ -113,6 +113,11 @@ router.get(
   requirePermission('savings.configure', 'savings.manual_entry_all'),
   settingsController.getSettings,
 );
+router.get(
+  '/settings/history',
+  requirePermission('savings.configure', 'savings.manual_entry_all'),
+  settingsController.getSettingsHistory,
+);
 router.patch(
   '/settings',
   requirePermission('savings.configure', 'savings.manual_entry_all'),

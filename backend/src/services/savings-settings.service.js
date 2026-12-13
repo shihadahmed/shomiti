@@ -2,8 +2,6 @@ import SavingsSettings from '../models/SavingsSettings.js';
 import ApiError from '../utils/ApiError.js';
 import { writeAudit } from '../utils/audit.js';
 
-const SETTINGS_KEY = 'global';
-
 /** Fields that may be changed from the savings configuration screen. */
 const EDITABLE_FIELDS = [
   'monthlyPrincipalPaisa',
@@ -12,6 +10,16 @@ const EDITABLE_FIELDS = [
   'lateFeePercent',
   'savingsStartPeriod',
 ];
+
+/** Current year in Asia/Dhaka timezone. */
+function currentDhakaYear() {
+  return Number(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+    }).format(new Date()),
+  );
+}
 
 function validateIntegerPaisa(value, label) {
   const number = Number(value);
@@ -95,27 +103,61 @@ function normalizeUpdates(payload = {}) {
   return updates;
 }
 
-/** Returns the singleton savings settings, creating it with defaults if needed. */
-export async function getSavingsSettings() {
-  let settings = await SavingsSettings.findOne({ key: SETTINGS_KEY });
-  if (!settings) {
+/**
+ * Get active savings settings for a specific year.
+ * If year is not provided, returns the latest active settings.
+ * If no active settings exist, creates a default for the current year.
+ */
+export async function getSavingsSettings(year) {
+  const targetYear = year ?? currentDhakaYear();
+
+  // Try to find active settings for the target year
+  let settings = await SavingsSettings.findOne({ year: targetYear, status: 'active' });
+
+  // If not found and requesting current year, create default
+  if (!settings && targetYear === currentDhakaYear()) {
     try {
-      settings = await SavingsSettings.create({ key: SETTINGS_KEY });
+      settings = await SavingsSettings.create({ year: targetYear, status: 'active' });
     } catch (error) {
       if (error?.code === 11000) {
-        settings = await SavingsSettings.findOne({ key: SETTINGS_KEY });
+        settings = await SavingsSettings.findOne({ year: targetYear, status: 'active' });
       } else {
         throw error;
       }
     }
   }
+
+  // If still not found, fall back to latest active settings (for backward compatibility)
+  if (!settings) {
+    settings = await SavingsSettings.findOne({ status: 'active' }).sort({ year: -1 });
+  }
+
+  // If still no settings at all, create for current year
+  if (!settings) {
+    settings = await SavingsSettings.create({ year: currentDhakaYear(), status: 'active' });
+  }
+
   return settings;
 }
 
-/** Updates editable savings settings and records an audit trail. */
+/**
+ * Get all savings settings (for history table).
+ * Returns configs sorted by year descending.
+ */
+export async function getSavingsSettingsHistory() {
+  return SavingsSettings.find({}).sort({ year: -1 }).lean();
+}
+
+/**
+ * Create or update savings settings for a specific year.
+ * When creating/activating a new year's config, all other active configs are deactivated.
+ * Past inactive configs cannot be edited.
+ */
 export async function updateSavingsSettings(payload, actor, req) {
   const RATE_FIELDS = ['monthlyPrincipalPaisa', 'halfYearlyPrincipalPaisa', 'monthlyDueDay', 'lateFeePercent'];
   const permissions = actor?.permissions;
+
+  // Check rate configuration permission
   if (
     Array.isArray(permissions)
     && !permissions.includes('savings.configure')
@@ -126,38 +168,107 @@ export async function updateSavingsSettings(payload, actor, req) {
       'RATE_CONFIG_PERMISSION_REQUIRED',
     );
   }
-  const settings = await getSavingsSettings();
-  const before = settings.toObject();
-  const updates = normalizeUpdates(payload);
 
-  // Snapshot rule for savingsStartConfiguredAt
-  const hadStart = Boolean(settings.savingsStartPeriod);
-  const nextStart = updates.savingsStartPeriod;
-  if (!hadStart && nextStart) {
-    updates.savingsStartConfiguredAt = new Date();
-  } else if (hadStart && nextStart === null) {
-    updates.savingsStartConfiguredAt = null;
+  // Validate year is provided
+  const targetYear = Number(payload.year);
+  if (!targetYear || !Number.isInteger(targetYear) || targetYear < 2020 || targetYear > currentDhakaYear() + 1) {
+    throw ApiError.badRequest(
+      'Valid year is required (2020 - ' + (currentDhakaYear() + 1) + ').',
+      'INVALID_YEAR',
+    );
   }
 
-  Object.assign(settings, updates, { updatedBy: actor?._id });
-  await settings.save();
+  // Check if we're trying to edit an existing config
+  const existingSettings = await SavingsSettings.findOne({ year: targetYear });
+
+  if (existingSettings) {
+    // Prevent editing inactive (past) configurations
+    if (existingSettings.status === 'inactive') {
+      throw ApiError.forbidden(
+        'Cannot edit historical (inactive) savings configurations. They are preserved for audit integrity.',
+        'CANNOT_EDIT_INACTIVE_CONFIG',
+      );
+    }
+
+    // Updating existing active config for this year
+    const before = existingSettings.toObject();
+    const updates = normalizeUpdates(payload);
+
+    // Snapshot rule for savingsStartConfiguredAt
+    const hadStart = Boolean(existingSettings.savingsStartPeriod);
+    const nextStart = updates.savingsStartPeriod;
+    if (!hadStart && nextStart) {
+      updates.savingsStartConfiguredAt = new Date();
+    } else if (hadStart && nextStart === null) {
+      updates.savingsStartConfiguredAt = null;
+    }
+
+    Object.assign(existingSettings, updates, { updatedBy: actor?._id });
+    await existingSettings.save();
+
+    await writeAudit({
+      actor: actor?._id,
+      action: 'savings_settings.updated',
+      entityType: 'SavingsSettings',
+      entityId: existingSettings._id,
+      before,
+      after: existingSettings.toObject(),
+      req,
+    });
+
+    return existingSettings;
+  }
+
+  // Creating new config for this year
+  // First, deactivate all currently active configs
+  await SavingsSettings.updateMany(
+    { status: 'active' },
+    { $set: { status: 'inactive', deactivatedAt: new Date() } },
+  );
+
+  // Create new active config for the target year
+  const baseDefaults = {
+    monthlyPrincipalPaisa: 50000, // 500.00 BDT default
+    halfYearlyPrincipalPaisa: 300000, // 3000.00 BDT default
+    monthlyDueDay: 20,
+    lateFeePercent: 5,
+    savingsStartPeriod: null,
+    savingsStartConfiguredAt: null,
+  };
+
+  const updates = normalizeUpdates(payload);
+
+  // Snapshot rule for savingsStartConfiguredAt (for new config creation)
+  if (updates.savingsStartPeriod) {
+    updates.savingsStartConfiguredAt = new Date();
+  }
+
+  const newSettings = await SavingsSettings.create({
+    year: targetYear,
+    status: 'active',
+    ...baseDefaults,
+    ...updates,
+    updatedBy: actor?._id,
+  });
 
   await writeAudit({
     actor: actor?._id,
-    action: 'savings_settings.updated',
+    action: 'savings_settings.created',
     entityType: 'SavingsSettings',
-    entityId: settings._id,
-    before,
-    after: settings.toObject(),
+    entityId: newSettings._id,
+    before: null,
+    after: newSettings.toObject(),
     req,
   });
 
-  return settings;
+  return newSettings;
 }
 
 /** Plain values needed by the savings calculation helpers. */
 export function settingsRules(settings) {
   return {
+    year: settings.year,
+    status: settings.status,
     monthlyPrincipalPaisa: settings.monthlyPrincipalPaisa,
     halfYearlyPrincipalPaisa: settings.halfYearlyPrincipalPaisa,
     monthlyDueDay: settings.monthlyDueDay,
@@ -169,6 +280,7 @@ export function settingsRules(settings) {
 
 export default {
   getSavingsSettings,
+  getSavingsSettingsHistory,
   updateSavingsSettings,
   settingsRules,
 };

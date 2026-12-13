@@ -18,6 +18,8 @@ import { hashPassword } from '../src/utils/password.js';
 import { updateSavingsSettings } from '../src/services/savings-settings.service.js';
 import { currentMonthlyPeriod } from '../src/services/savings.service.js';
 
+const TEST_YEAR = 2026;
+
 let mongoServer;
 let admin;
 let adminToken;
@@ -199,7 +201,7 @@ describe('monthly savings payment flow', () => {
 
   test('live settings changes affect the amount at payment time', async () => {
     const period = currentMonthlyPeriod(new Date('2026-12-10T06:00:00.000Z'));
-    await updateSavingsSettings({ monthlyPrincipalPaisa: 1100000 }, admin, null);
+    await updateSavingsSettings({ year: TEST_YEAR, monthlyPrincipalPaisa: 1100000 }, admin, null);
 
     const payRes = await withAuth(
       request(app)

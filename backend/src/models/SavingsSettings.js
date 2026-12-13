@@ -3,12 +3,20 @@ import { BUSINESS_RULES } from '../config/constants.js';
 
 const savingsSettingsSchema = new mongoose.Schema(
   {
-    key: {
-      type: String,
-      default: 'global',
-      unique: true,
-      immutable: true,
+    year: {
+      type: Number,
+      required: true,
+      min: 2020,
+      max: 2100,
+      validate: { validator: Number.isInteger, message: 'Year must be an integer' },
     },
+    status: {
+      type: String,
+      enum: ['active', 'inactive'],
+      default: 'active',
+      index: true,
+    },
+    deactivatedAt: { type: Date, default: null },
     monthlyPrincipalPaisa: {
       type: Number,
       required: true,
@@ -50,6 +58,14 @@ const savingsSettingsSchema = new mongoose.Schema(
     timestamps: true,
     toJSON: { virtuals: true },
   },
+);
+
+// Compound index for efficient year + status queries
+savingsSettingsSchema.index({ year: 1, status: 1 });
+// Ensure only one active config per year
+savingsSettingsSchema.index(
+  { year: 1 },
+  { unique: true, partialFilterExpression: { status: 'active' } },
 );
 
 savingsSettingsSchema.virtual('monthlyPrincipal').get(function monthlyPrincipal() {

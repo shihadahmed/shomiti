@@ -33,6 +33,9 @@ const baseMember = (overrides = {}) => ({
   ...overrides,
 });
 
+// Current year for test payloads
+const TEST_YEAR = new Date().getFullYear();
+
 before(async () => {
   mongoServer = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: 'wiredTiger' },
@@ -67,7 +70,7 @@ beforeEach(async () => {
 
 describe('savings settings', () => {
   test('returns the seeded defaults when no settings exist', async () => {
-    const settings = await getSavingsSettings();
+    const settings = await getSavingsSettings(TEST_YEAR);
 
     assert.equal(settings.monthlyPrincipalPaisa, 1000000);
     assert.equal(settings.halfYearlyPrincipalPaisa, 5000000);
@@ -78,6 +81,7 @@ describe('savings settings', () => {
   test('updates settings and writes an audit entry with before/after values', async () => {
     const updated = await updateSavingsSettings(
       {
+        year: TEST_YEAR,
         monthlyPrincipalPaisa: 1200000,
         halfYearlyPrincipalPaisa: 6000000,
         monthlyDueDay: 25,
@@ -101,14 +105,14 @@ describe('savings settings', () => {
 
   test('rejects an invalid due day', async () => {
     await assert.rejects(
-      () => updateSavingsSettings({ monthlyDueDay: 31 }, admin, null),
+      () => updateSavingsSettings({ year: TEST_YEAR, monthlyDueDay: 31 }, admin, null),
       /due day/i,
     );
   });
 
   test('new dues use the configured due day and principal', async () => {
     await updateSavingsSettings(
-      { monthlyPrincipalPaisa: 1100000, monthlyDueDay: 25 },
+      { year: TEST_YEAR, monthlyPrincipalPaisa: 1100000, monthlyDueDay: 25 },
       admin,
       null,
     );
@@ -146,7 +150,7 @@ describe('savings settings', () => {
       createdBy: admin._id,
     });
 
-    await updateSavingsSettings({ lateFeePercent: 10 }, admin, null);
+    await updateSavingsSettings({ year: TEST_YEAR, lateFeePercent: 10 }, admin, null);
 
     const fresh = await syncMonthlyDue(member._id, '2020-02', admin, null);
 
@@ -257,7 +261,7 @@ describe('savings start period', () => {
 
   test('first save stores the month and a roster cutoff', async () => {
     const settings = await updateSavingsSettings(
-      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
@@ -267,21 +271,21 @@ describe('savings start period', () => {
 
   test('changing or re-saving the month keeps the original cutoff', async () => {
     const first = await updateSavingsSettings(
-      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
     const cutoff = first.savingsStartConfiguredAt.getTime();
 
     const same = await updateSavingsSettings(
-      { savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
     assert.equal(same.savingsStartConfiguredAt.getTime(), cutoff);
 
     const changed = await updateSavingsSettings(
-      { savingsStartPeriod: '2025-01' },
+      { year: TEST_YEAR, savingsStartPeriod: '2025-01' },
       admin,
       null,
     );
@@ -291,12 +295,12 @@ describe('savings start period', () => {
 
   test('clearing removes the month and the cutoff; re-setting takes a new cutoff', async () => {
     await updateSavingsSettings(
-      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
     const cleared = await updateSavingsSettings(
-      { savingsStartPeriod: null },
+      { year: TEST_YEAR, savingsStartPeriod: null },
       admin,
       null,
     );
@@ -304,7 +308,7 @@ describe('savings start period', () => {
     assert.equal(cleared.savingsStartConfiguredAt, null);
 
     const again = await updateSavingsSettings(
-      { savingsStartPeriod: '2025-11' },
+      { year: TEST_YEAR, savingsStartPeriod: '2025-11' },
       admin,
       null,
     );
@@ -314,7 +318,7 @@ describe('savings start period', () => {
   test('rejects malformed, pre-2000 and future months', async () => {
     for (const value of ['2025-13', '25-10', '2025-1', '1999-12', '2999-01']) {
       await assert.rejects(
-        () => updateSavingsSettings({ savingsStartPeriod: value }, admin, null),
+        () => updateSavingsSettings({ year: TEST_YEAR, savingsStartPeriod: value }, admin, null),
         (error) => error.code === 'INVALID_START_PERIOD',
         `expected ${value} to be rejected`,
       );
@@ -323,7 +327,7 @@ describe('savings start period', () => {
 
   test('audits the start month before and after', async () => {
     await updateSavingsSettings(
-      { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
@@ -342,7 +346,7 @@ describe('savings start period', () => {
       permissions: ['savings.view', 'savings.manual_entry_all'],
     };
     const settings = await updateSavingsSettings(
-      { savingsStartPeriod: '2025-10' },
+      { year: TEST_YEAR, savingsStartPeriod: '2025-10' },
       manualActor,
       null,
     );
@@ -350,7 +354,7 @@ describe('savings start period', () => {
 
     await assert.rejects(
       () => updateSavingsSettings(
-        { ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
+        { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
         manualActor,
         null,
       ),

@@ -11,6 +11,8 @@ import SavingsAccount from '../src/models/SavingsAccount.js';
 import SavingsDue from '../src/models/SavingsDue.js';
 import Payment from '../src/models/Payment.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
+import Role from '../src/models/Role.js';
+import { DEFAULT_SYSTEM_ROLES } from '../src/config/constants.js';
 import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
@@ -42,6 +44,7 @@ before(async () => {
   });
   await mongoose.connect(mongoServer.getUri());
   await ensureChartOfAccounts();
+  await Role.create(DEFAULT_SYSTEM_ROLES);
 
   const admin = await User.create({
     name: 'Payments Admin',
@@ -201,10 +204,11 @@ describe('member payments and receipts', () => {
   });
 
   test('staff update settings and members can download a statement PDF', async () => {
+    const currentYear = new Date().getFullYear();
     const update = await withAuth(
       request(app)
         .patch('/api/savings/settings')
-        .send({ monthlyDueDay: 25, lateFeePercent: 7.5 }),
+        .send({ year: currentYear, monthlyDueDay: 25, lateFeePercent: 7.5 }),
       adminToken,
     );
     assert.equal(update.status, 200, JSON.stringify(update.body));

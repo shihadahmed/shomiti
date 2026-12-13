@@ -17,6 +17,7 @@ import { hashPassword } from '../src/utils/password.js';
 import Notification from '../src/models/Notification.js';
 
 const NOW = new Date('2026-12-10T06:00:00.000Z'); // 10 Dec 2026, 12:00 Dhaka
+const TEST_YEAR = 2026;
 
 let mongoServer;
 let admin;
@@ -126,8 +127,8 @@ describe('monthly savings computation', () => {
   });
 
   test('start month applies to a member already on the roster', async () => {
-    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
-    const settings = await SavingsSettings.findOne({ key: 'global' });
+    await updateSavingsSettings({ year: TEST_YEAR, savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ year: TEST_YEAR });
     const member = await Member.create(
       makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
     );
@@ -140,8 +141,8 @@ describe('monthly savings computation', () => {
   });
 
   test('start month does not apply to a member created after the cutoff', async () => {
-    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
-    const settings = await SavingsSettings.findOne({ key: 'global' });
+    await updateSavingsSettings({ year: TEST_YEAR, savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ year: TEST_YEAR });
     const member = await Member.create(
       makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
     );
@@ -152,7 +153,7 @@ describe('monthly savings computation', () => {
   });
 
   test('an earlier join date wins over the start month', async () => {
-    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
+    await updateSavingsSettings({ year: TEST_YEAR, savingsStartPeriod: '2025-10' }, admin, null);
     const member = await Member.create(
       makeMember({ joinDate: new Date('2025-05-15T00:00:00.000Z') }),
     );
@@ -162,7 +163,7 @@ describe('monthly savings computation', () => {
   });
 
   test('a start month without a cutoff is ignored', async () => {
-    await SavingsSettings.create({ key: 'global', savingsStartPeriod: '2025-10' });
+    await SavingsSettings.create({ year: TEST_YEAR, savingsStartPeriod: '2025-10' });
     const member = await Member.create(
       makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
     );
@@ -193,8 +194,8 @@ describe('monthly savings computation', () => {
 
   test('reminders include months from the configured start period', async () => {
     const { runSavingsReminders } = await import('../src/services/savings-reminder.service.js');
-    await updateSavingsSettings({ savingsStartPeriod: '2025-10' }, admin, null);
-    const settings = await SavingsSettings.findOne({ key: 'global' });
+    await updateSavingsSettings({ year: TEST_YEAR, savingsStartPeriod: '2025-10' }, admin, null);
+    const settings = await SavingsSettings.findOne({ year: TEST_YEAR });
     const member = await Member.create(
       makeMember({ joinDate: new Date('2026-06-15T00:00:00.000Z') }),
     );
@@ -256,6 +257,7 @@ describe('monthly savings computation', () => {
 
     await updateSavingsSettings(
       {
+        year: TEST_YEAR,
         monthlyPrincipalPaisa: 1200000,
         monthlyDueDay: 25,
         lateFeePercent: 7.5,

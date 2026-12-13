@@ -21,6 +21,8 @@ import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
 
+const TEST_YEAR = 2026;
+
 let mongoServer;
 let admin;
 let adminToken;
@@ -278,24 +280,24 @@ describe('monthly savings API responses', () => {
   });
 
   test('settings are readable with manual-entry permission and writable for the start month', async () => {
-    const getRes = await withAuth(request(app).get('/api/savings/settings'), manualStaffToken);
+    const getRes = await withAuth(request(app).get(`/api/savings/settings?year=${TEST_YEAR}`), manualStaffToken);
     assert.equal(getRes.status, 200);
 
     const patchRes = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
-      .send({ savingsStartPeriod: '2025-10' });
+      .send({ year: TEST_YEAR, savingsStartPeriod: '2025-10' });
     assert.equal(patchRes.status, 200);
     assert.equal(patchRes.body.data.settings.savingsStartPeriod, '2025-10');
   });
 
   test('manual-entry permission cannot change a rate', async () => {
     const res = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
-      .send({ monthlyPrincipalPaisa: 1200000 });
+      .send({ year: TEST_YEAR, monthlyPrincipalPaisa: 1200000 });
     assert.equal(res.status, 403);
   });
 
   test('configure permission can change a rate', async () => {
     const res = await withAuth(request(app).patch('/api/savings/settings'), configureStaffToken)
-      .send({ monthlyPrincipalPaisa: 1200000 });
+      .send({ year: TEST_YEAR, monthlyPrincipalPaisa: 1200000 });
     assert.equal(res.status, 200);
   });
 

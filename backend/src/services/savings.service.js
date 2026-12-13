@@ -36,6 +36,11 @@ import { storePaymentSlip, PRIVATE_UPLOAD_ROOT } from '../middleware/upload.js';
 import { getMonthlySavingsState } from './monthly-savings.service.js';
 import { syncMonthlyDue } from './monthly-savings.service.js';
 
+/** Extract year from YYYY-MM or YYYY-H1/YYYY-H2 period string. */
+function periodYear(period) {
+  return Number(String(period).split('-')[0]);
+}
+
 const DHAKA_TZ = 'Asia/Dhaka';
 
 function assertObjectId(id, label) {
@@ -422,7 +427,9 @@ export async function ensureDuesForPeriod(
   if (generationLocks.has(lockKey)) return generationLocks.get(lockKey);
 
   const run = (async () => {
-    const rules = settingsRules(await getSavingsSettings());
+    // Use year-matched config for the period's year
+    const targetYear = periodYear(period);
+    const rules = settingsRules(await getSavingsSettings(targetYear));
     const session = await mongoose.startSession();
     let created = [];
     try {
@@ -1031,7 +1038,9 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     }
 
     if (!due) {
-      const rules = settingsRules(await getSavingsSettings());
+      // Use year-matched config for the period's year
+      const targetYear = periodYear(period);
+      const rules = settingsRules(await getSavingsSettings(targetYear));
       const principalPaisa = isCustomAmount ? toPaisa(amount) : getPrincipalForType(savingsType, rules);
 
       // For custom amount (one-time), use the provided amount as principal
@@ -1157,7 +1166,9 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
   }
 
   if (!due) {
-    const rules = settingsRules(await getSavingsSettings());
+    // Use year-matched config for the period's year
+    const targetYear = periodYear(period);
+    const rules = settingsRules(await getSavingsSettings(targetYear));
     const principalPaisa = getPrincipalForType(SAVINGS_TYPES.HALF_YEARLY, rules);
     
     // Calculate due date for this half-yearly cycle (Jun 30 or Dec 31)
