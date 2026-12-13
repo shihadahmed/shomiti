@@ -368,50 +368,22 @@ describe('savings start period with strict immutability', () => {
     assert.ok(settings.savingsStartConfiguredAt instanceof Date);
   });
 
-  test('changing or re-saving the month keeps the original cutoff', async () => {
-    const first = await updateSavingsSettings(
-      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
-      admin,
-      null,
-    );
-    const cutoff = first.savingsStartConfiguredAt.getTime();
-
-    const same = await updateSavingsSettings(
-      { year: TEST_YEAR, savingsStartPeriod: '2025-10' },
-      admin,
-      null,
-    );
-    assert.equal(same.savingsStartConfiguredAt.getTime(), cutoff);
-
-    const changed = await updateSavingsSettings(
-      { year: TEST_YEAR, savingsStartPeriod: '2025-01' },
-      admin,
-      null,
-    );
-    assert.equal(changed.savingsStartPeriod, '2025-01');
-    assert.equal(changed.savingsStartConfiguredAt.getTime(), cutoff);
-  });
-
-  test('clearing removes the month and the cutoff; re-setting takes a new cutoff', async () => {
+  test('cannot change start period for existing year (409 Conflict)', async () => {
     await updateSavingsSettings(
       { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
       admin,
       null,
     );
-    const cleared = await updateSavingsSettings(
-      { year: TEST_YEAR, savingsStartPeriod: null },
-      admin,
-      null,
-    );
-    assert.equal(cleared.savingsStartPeriod, null);
-    assert.equal(cleared.savingsStartConfiguredAt, null);
 
-    const again = await updateSavingsSettings(
-      { year: TEST_YEAR, savingsStartPeriod: '2025-11' },
-      admin,
-      null,
+    await assert.rejects(
+      () => updateSavingsSettings(
+        { year: TEST_YEAR, savingsStartPeriod: '2025-01' },
+        admin,
+        null,
+      ),
+      (error) => error.code === 'CONFIG_YEAR_EXISTS',
+      'expected 409 conflict for existing year'
     );
-    assert.ok(again.savingsStartConfiguredAt instanceof Date);
   });
 
   test('rejects malformed, pre-2000 and future months', async () => {
