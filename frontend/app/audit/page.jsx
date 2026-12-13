@@ -1,181 +1,353 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLang } from '@/lib/useLang';
+import { apiGet } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
-import { PageHeader, Card, Badge, Icon, Select, Input, Pagination, EmptyState, formatMoney } from '@/components/ui/common';
+import {
+  PageHeader,
+  Card,
+  Select,
+  Input,
+  Pagination,
+  EmptyState,
+  LoadingSpinner,
+  Alert,
+  Button,
+} from '@/components/ui/common';
+
+const ACTION_LABELS = {
+  'auth.login': 'Logged in',
+  'auth.logout': 'Logged out',
+  'savings_settings.created': 'Created savings settings',
+  'savings_settings.updated': 'Updated savings settings',
+  'notification.due_generated': 'Generated due notification',
+  'payment.created': 'Recorded payment',
+  'payment.approved': 'Approved payment',
+  'payment.rejected': 'Rejected payment',
+  'member.created': 'Added member',
+  'member.updated': 'Updated member',
+};
+
+const formatHumanAction = (action = '') => {
+  if (ACTION_LABELS[action]) return ACTION_LABELS[action];
+  const cleaned = action.replace(/[._]/g, ' ').trim();
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '—';
+};
+
+const getDotColor = (action = '') => {
+  const lower = action.toLowerCase();
+  if (lower.includes('create') || lower.includes('approve') || lower.includes('confirm') || lower.includes('generate')) {
+    return 'bg-emerald-500';
+  }
+  if (lower.includes('delete') || lower.includes('reject') || lower.includes('cancel')) {
+    return 'bg-red-500';
+  }
+  if (lower.includes('update') || lower.includes('edit') || lower.includes('login')) {
+    return 'bg-sky-500';
+  }
+  return 'bg-brand-400';
+};
+
+const formatRoleLabel = (role) => {
+  if (!role) return '';
+  return String(role)
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+};
+
+const formatIpAddress = (ip) => {
+  if (!ip) return '—';
+  if (ip === '::1' || ip === '::ffff:127.0.0.1') return '127.0.0.1 (Local)';
+  return String(ip).replace(/^::ffff:/, '');
+};
 
 export default function AuditPage() {
   const { tr } = useLang();
+
+  const [user, setUser] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, pages: 0 });
-  const [filter, setFilter] = useState({ action: '', entityType: '', actor: '', search: '' });
-  const [entityTypes, setEntityTypes] = useState([]);
+  const [filter, setFilter] = useState({ action: '', entityType: '', actor: '' });
+  const [knownEntityTypes, setKnownEntityTypes] = useState([]);
 
-  const fetchLogs = async () => {
+  useEffect(() => {
+    let active = true;
+    apiGet('/auth/me')
+      .then((res) => {
+        if (!active) return;
+        setUser(res?.data?.user || res?.user || res?.data || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canViewAll = useMemo(() => {
+    if (!user) return true;
+    const role = user?.role?.slug || user?.role;
+    const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+    return (
+      ['super_admin', 'admin'].includes(role) ||
+      perms.includes('*') ||
+      perms.includes('audit.view') ||
+      perms.includes('activity.viewAll')
+    );
+  }, [user]);
+
+  const fetchLogs = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const params = new URLSearchParams({
-        page: pagination.page,
-        limit: pagination.limit,
+        page: String(pagination.page),
+        limit: String(pagination.limit),
       });
-      
-      if (filter.action) params.append('action', filter.action);
-      if (filter.entityType) params.append('entityType', filter.entityType);
-      if (filter.actor) params.append('actor', filter.actor);
 
-      const res = await fetch(`/api/audit?${params.toString()}`);
-      const data = await res.json();
-      
-      if (data.success) {
-        setLogs(data.data.items);
-        setPagination(prev => ({ ...prev, ...data.data.meta }));
-        
-        // Collect unique entity types for filter dropdown
-        const types = [...new Set(data.data.items.map(item => item.entityType).filter(Boolean))];
-        setEntityTypes(types);
+      if (filter.action.trim()) params.append('action', filter.action.trim());
+      if (filter.entityType) params.append('entityType', filter.entityType);
+      if (canViewAll && filter.actor.trim()) {
+        params.append('actor', filter.actor.trim());
+      } else if (!canViewAll && user?._id) {
+        params.append('actorId', String(user._id));
       }
-    } catch (error) {
-      console.error('Failed to fetch audit logs:', error);
+
+      const res = await apiGet(`/audit?${params.toString()}`);
+      const items = res?.data?.items || res?.items || [];
+      const meta = res?.data?.meta || res?.meta || {};
+
+      setLogs(items);
+      setPagination((prev) => ({
+        ...prev,
+        total: meta.total ?? prev.total,
+        pages: meta.pages ?? prev.pages,
+      }));
+
+      setKnownEntityTypes((prev) => {
+        const merged = new Set([...prev, ...items.map((i) => i.entityType).filter(Boolean)]);
+        return Array.from(merged).sort();
+      });
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.message || 'Error loading audit logs');
     } finally {
       setLoading(false);
     }
-  };
+  }, [pagination.page, pagination.limit, filter.action, filter.entityType, filter.actor, canViewAll, user]);
 
   useEffect(() => {
     fetchLogs();
-  }, [pagination.page, filter.action, filter.entityType, filter.actor]);
+  }, [fetchLogs]);
 
-  const formatDate = (dateString) => {
+  const formatDateTime = (dateString) => {
+    if (!dateString) return '—';
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-GB', { 
-      day: '2-digit', 
-      month: 'short', 
+    return date.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
     });
   };
 
-  const getActionBadge = (action) => {
-    if (action.includes('created') || action.includes('uploaded')) return { variant: 'success', label: 'Created' };
-    if (action.includes('updated') || action.includes('edited')) return { variant: 'info', label: 'Updated' };
-    if (action.includes('deleted') || action.includes('removed')) return { variant: 'danger', label: 'Deleted' };
-    if (action.includes('approved')) return { variant: 'success', label: 'Approved' };
-    if (action.includes('rejected')) return { variant: 'danger', label: 'Rejected' };
-    if (action.includes('login') || action.includes('signin')) return { variant: 'info', label: 'Login' };
-    if (action.includes('logout') || action.includes('signout')) return { variant: 'default', label: 'Logout' };
-    return { variant: 'default', label: action };
+  const handleFilterChange = (key, value) => {
+    setFilter((prev) => ({ ...prev, [key]: value }));
+    setPagination((prev) => ({ ...prev, page: 1 }));
   };
 
-  const handleFilterChange = (key, value) => {
-    setFilter(prev => ({ ...prev, [key]: value }));
-    setPagination(prev => ({ ...prev, page: 1 }));
+  const handleResetFilters = () => {
+    setFilter({ action: '', entityType: '', actor: '' });
+    setPagination((prev) => ({ ...prev, page: 1 }));
   };
+
+  const hasActiveFilters = Boolean(filter.action || filter.entityType || filter.actor);
 
   return (
     <AppShell>
-      <PageHeader 
-        title={tr('nav.audit')} 
-        subtitle={tr('admin.auditTrail') || 'System audit trail and security logs'}
+      <PageHeader
+        title={canViewAll ? tr('nav.audit') : tr('nav.myActivity') || 'My Activity'}
+        subtitle={
+          canViewAll
+            ? tr('admin.auditTrail') || 'System audit trail and user activity logs'
+            : tr('admin.myActivitySubtitle') || 'History of your recent actions and account activity'
+        }
       />
 
-      <Card className="p-4 mb-6">
-        <div className="flex flex-col sm:flex-row gap-4">
-          <div className="flex-1">
-            <label className="label">{tr('settings.auditAction') || 'Action'}</label>
+      {/* Filter Bar */}
+      <Card className="mb-6 p-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-brand-600">
+              {tr('settings.auditAction') || 'Action'}
+            </label>
             <Input
               type="text"
-              placeholder={tr('settings.auditAction') || 'Filter by action...'}
+              placeholder={tr('settings.auditActionPlaceholder') || 'e.g. login, savings, payment...'}
               value={filter.action}
               onChange={(e) => handleFilterChange('action', e.target.value)}
-              className="mt-1"
             />
           </div>
-          <div className="flex-1">
-            <label className="label">{tr('settings.auditEntity') || 'Entity Type'}</label>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-brand-600">
+              {tr('settings.auditEntity') || 'Module'}
+            </label>
             <Select
               value={filter.entityType}
               onChange={(e) => handleFilterChange('entityType', e.target.value)}
               options={[
-                { value: '', label: tr('common.all') || 'All' },
-                ...entityTypes.map(t => ({ value: t, label: t })),
+                { value: '', label: tr('common.all') || 'All Modules' },
+                ...knownEntityTypes.map((t) => ({ value: t, label: t })),
               ]}
-              className="mt-1"
             />
           </div>
-          <div className="flex-1">
-            <label className="label">{tr('settings.auditActor') || 'Actor'}</label>
-            <Input
-              type="text"
-              placeholder={tr('settings.auditActor') || 'Filter by actor...'}
-              value={filter.actor}
-              onChange={(e) => handleFilterChange('actor', e.target.value)}
-              className="mt-1"
-            />
+
+          {canViewAll && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-brand-600">
+                {tr('settings.auditActor') || 'User'}
+              </label>
+              <Input
+                type="text"
+                placeholder={tr('settings.auditActorPlaceholder') || 'Name or email...'}
+                value={filter.actor}
+                onChange={(e) => handleFilterChange('actor', e.target.value)}
+              />
+            </div>
+          )}
+
+          <div className="flex items-end">
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleResetFilters}
+                className="w-full sm:w-auto"
+              >
+                {tr('common.clear') || 'Reset'}
+              </Button>
+            )}
           </div>
         </div>
       </Card>
 
-      <Card className="p-4">
-        {loading && logs.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-2 border-brand-500 border-t-transparent" />
-            <p className="mt-2 text-brand-500">{tr('common.loading')}</p>
+      {/* Clean Minimal Table with Proper Column Padding */}
+      <Card className="overflow-hidden">
+        {error ? (
+          <div className="p-6">
+            <Alert variant="danger" title={tr('common.error')}>
+              <div className="flex flex-wrap items-center gap-3">
+                <span>{error}</span>
+                <Button type="button" variant="secondary" onClick={fetchLogs}>
+                  {tr('common.retry')}
+                </Button>
+              </div>
+            </Alert>
+          </div>
+        ) : loading && logs.length === 0 ? (
+          <div className="flex min-h-[35vh] flex-col items-center justify-center gap-2 py-12">
+            <LoadingSpinner size="lg" />
+            <p className="text-sm text-brand-500">{tr('common.loading')}</p>
           </div>
         ) : logs.length === 0 ? (
-          <EmptyState
-            icon="file"
-            title={tr('settings.noAuditLogs') || 'No audit logs found'}
-            description={tr('settings.noAuditLogs') || 'No audit logs match the current filters.'}
-          />
+          <div className="p-6">
+            <EmptyState
+              icon="file"
+              title={tr('settings.noAuditLogs') || 'No activity logs found'}
+              description={
+                hasActiveFilters
+                  ? tr('settings.noMatchingLogs') || 'Try clearing or adjusting your active filters.'
+                  : tr('settings.noAuditLogs') || 'No activity has been recorded yet.'
+              }
+            />
+          </div>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="table w-full">
+              <table className="w-full border-collapse text-left">
                 <thead>
-                  <tr>
-                    <th className="w-1/5">{tr('settings.auditDate') || 'Date & Time'}</th>
-                    <th className="w-1/5">{tr('settings.auditAction') || 'Action'}</th>
-                    <th className="w-1/5">{tr('settings.auditEntity') || 'Entity'}</th>
-                    <th className="w-1/5">{tr('settings.auditActor') || 'Actor'}</th>
-                    <th className="w-1/5">{tr('settings.auditIp') || 'IP Address'}</th>
+                  <tr className="border-b border-brand-200 bg-brand-50/60 text-xs font-bold uppercase tracking-wider text-brand-700">
+                    <th className="whitespace-nowrap py-3.5 pl-6 pr-4">
+                      {tr('settings.auditDate') || 'Date & Time'}
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-3.5">
+                      {tr('settings.auditAction') || 'Activity'}
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-3.5">
+                      {tr('settings.auditEntity') || 'Module'}
+                    </th>
+                    {canViewAll && (
+                      <th className="whitespace-nowrap px-4 py-3.5">
+                        {tr('settings.auditActor') || 'User'}
+                      </th>
+                    )}
+                    <th className="whitespace-nowrap py-3.5 pl-4 pr-6 text-left">
+                      {tr('settings.auditIp') || 'IP Address'}
+                    </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {logs.map((log) => (
-                    <tr key={log._id}>
-                      <td className="text-sm text-brand-600">{formatDate(log.at)}</td>
-                      <td>
-                        {(() => {
-                          const badge = getActionBadge(log.action);
-                          return <Badge variant={badge.variant}>{badge.label}</Badge>;
-                        })()}
-                      </td>
-                      <td className="text-sm text-brand-900">
-                        {log.entityType}
-                        {log.entityId && <span className="text-brand-400 ml-2 font-mono text-xs">{String(log.entityId).slice(-8)}</span>}
-                      </td>
-                      <td className="text-sm text-brand-600">
-                        {log.actor?.name || log.actor?.email || 'System'}
-                        {log.actor?.role && (
-                          <Badge variant="default" className="ml-2 text-xs">{log.actor.role}</Badge>
+                <tbody className="divide-y divide-brand-100/80">
+                  {logs.map((log) => {
+                    const actorName = log.actor?.name || log.actor?.email || 'System';
+                    const rawRole = log.actor?.role?.name || log.actor?.role;
+                    const roleText = typeof rawRole === 'string' ? formatRoleLabel(rawRole) : '';
+
+                    return (
+                      <tr key={log._id} className="transition-colors hover:bg-brand-50/40">
+                        <td className="whitespace-nowrap py-3.5 pl-6 pr-4 font-mono text-xs text-brand-600">
+                          {formatDateTime(log.at || log.createdAt)}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${getDotColor(log.action)}`}
+                            />
+                            <span className="text-sm font-medium text-brand-900">
+                              {log.summary || formatHumanAction(log.action)}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="whitespace-nowrap px-4 py-3.5 text-sm text-brand-700">
+                          <span>{log.entityType || '—'}</span>
+                          {log.entityId && (
+                            <span className="ml-1.5 font-mono text-xs text-brand-400">
+                              #{String(log.entityId).slice(-6)}
+                            </span>
+                          )}
+                        </td>
+
+                        {canViewAll && (
+                          <td className="whitespace-nowrap px-4 py-3.5 text-sm">
+                            <span className="font-medium text-brand-800">{actorName}</span>
+                            {roleText && (
+                              <span className="ml-1.5 text-xs text-brand-400">({roleText})</span>
+                            )}
+                          </td>
                         )}
-                      </td>
-                      <td className="text-sm text-brand-400 font-mono">{log.ip || '—'}</td>
-                    </tr>
-                  ))}
+
+                        <td className="whitespace-nowrap py-3.5 pl-4 pr-6 text-left font-mono text-xs text-brand-500">
+                          {formatIpAddress(log.ip)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {pagination.pages > 1 && (
-              <Pagination
-                current={pagination.page}
-                total={pagination.pages}
-                onChange={(page) => setPagination(p => ({...p, page}))}
-              />
+              <div className="border-t border-brand-100 px-6 py-3.5">
+                <Pagination
+                  current={pagination.page}
+                  total={pagination.pages}
+                  onChange={(page) => setPagination((p) => ({ ...p, page }))}
+                />
+              </div>
             )}
           </>
         )}
