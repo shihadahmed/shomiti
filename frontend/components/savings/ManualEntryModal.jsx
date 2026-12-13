@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLang } from '@/lib/useLang';
 import { apiGet } from '@/lib/useApi';
 import { Modal, Input, Select, Button, Icon } from '@/components/ui/common';
@@ -32,8 +32,6 @@ export function ManualEntryModal({
   memberSearchResults,
   memberSearchLoading,
   onSelectMember,
-  monthlyState,
-  monthlyLoading,
   selectedPeriods,
   onSelectionChange,
   waiveLateFee,
