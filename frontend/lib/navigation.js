@@ -157,8 +157,8 @@ const NAV_SECTIONS = [
       },
       {
         href: '/audit',
-        label: 'nav.audit',
-        defaultTitle: 'Audit Logs',
+        label: 'nav.activities',
+        defaultTitle: 'Activities',
         icon: 'clock',
         roles: ['super_admin'],
       },
