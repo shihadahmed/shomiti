@@ -11,6 +11,7 @@ import AuditLog from '../src/models/AuditLog.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
 import {
   getSavingsSettings,
+  getSavingsSettingsHistory,
   updateSavingsSettings,
 } from '../src/services/savings-settings.service.js';
 import {
@@ -35,6 +36,7 @@ const baseMember = (overrides = {}) => ({
 
 // Current year for test payloads
 const TEST_YEAR = new Date().getFullYear();
+const NEXT_YEAR = TEST_YEAR + 1;
 
 before(async () => {
   mongoServer = await MongoMemoryReplSet.create({
@@ -68,18 +70,14 @@ beforeEach(async () => {
   ]);
 });
 
-describe('savings settings', () => {
-  test('returns the seeded defaults when no settings exist', async () => {
+describe('savings settings - strict immutability', () => {
+  test('returns null when no settings exist for a year', async () => {
     const settings = await getSavingsSettings(TEST_YEAR);
-
-    assert.equal(settings.monthlyPrincipalPaisa, 1000000);
-    assert.equal(settings.halfYearlyPrincipalPaisa, 5000000);
-    assert.equal(settings.monthlyDueDay, 20);
-    assert.equal(settings.lateFeePercent, 5);
+    assert.equal(settings, null, 'expected null when no config exists');
   });
 
-  test('updates settings and writes an audit entry with before/after values', async () => {
-    const updated = await updateSavingsSettings(
+  test('creates new settings for a year and marks it active', async () => {
+    const created = await updateSavingsSettings(
       {
         year: TEST_YEAR,
         monthlyPrincipalPaisa: 1200000,
