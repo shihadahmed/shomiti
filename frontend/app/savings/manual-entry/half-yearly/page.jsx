@@ -201,14 +201,33 @@ export default function HalfYearlyManualEntryPage() {
             </div>
 
             {/* Period */}
-            <Select
-              label={`${tr('savings.halfYearlyPeriod')} <span className="text-red-500">*</span>`}
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-              required
-              options={periods.map(p => ({ value: p, label: p }))}
-              placeholder={tr('savings.halfYearlyPeriodPlaceholder')}
-            />
+            {historyLoading ? (
+              <div className="space-y-1.5">
+                <label className="block text-sm font-medium text-brand-700 mb-1">
+                  {tr('savings.halfYearlyPeriod')} <span className="text-red-500">*</span>
+                </label>
+                <div className="h-10 w-full animate-pulse bg-brand-100 rounded-xl" aria-busy="true" aria-label="Loading available periods" />
+                <p className="text-xs text-brand-500">{tr('common.loading')}</p>
+              </div>
+            ) : historyError ? (
+              <div className="space-y-1.5">
+                <label className="block text-sm font-medium text-brand-700 mb-1">
+                  {tr('savings.halfYearlyPeriod')} <span className="text-red-500">*</span>
+                </label>
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
+                  {tr('savings.periodLoadFailed') || 'Failed to load available periods. Please refresh.'}
+                </div>
+              </div>
+            ) : (
+              <Select
+                label={`${tr('savings.halfYearlyPeriod')} <span className="text-red-500">*</span>`}
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                required
+                options={periods.map(p => ({ value: p, label: p }))}
+                placeholder={tr('savings.halfYearlyPeriodPlaceholder')}
+              />
+            )}
 
             {/* Payment Date */}
             <Input
