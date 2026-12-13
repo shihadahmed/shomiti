@@ -98,6 +98,10 @@ async function runSavingsRemindersInternal({ now = new Date(), actor = null, req
   }
 
   const settings = await getSavingsSettings();
+  if (!settings) {
+    // No savings configuration exists - cannot send reminders
+    return { considered: 0, sentCount: 0, skippedCount: 0, channels: { inApp: 0, email: 0, sms: 0 }, windowOpen: false, error: 'No savings settings configured' };
+  }
   const effectiveRules = settingsRules(settings);
 
   const windowOpen = dayOfMonth(now) >= 1 && dayOfMonth(now) <= effectiveRules.monthlyDueDay;
