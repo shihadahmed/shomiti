@@ -106,7 +106,7 @@ function normalizeUpdates(payload = {}) {
 /**
  * Get active savings settings for a specific year.
  * If year is not provided, returns the latest active settings.
- * If no active settings exist, creates a default for the current year.
+ * Does NOT create defaults - returns null if no config exists for the year.
  */
 export async function getSavingsSettings(year) {
   const targetYear = year ?? currentDhakaYear();
@@ -114,27 +114,12 @@ export async function getSavingsSettings(year) {
   // Try to find active settings for the target year
   let settings = await SavingsSettings.findOne({ year: targetYear, status: 'active' });
 
-  // If not found and requesting current year, create default
-  if (!settings && targetYear === currentDhakaYear()) {
-    try {
-      settings = await SavingsSettings.create({ year: targetYear, status: 'active' });
-    } catch (error) {
-      if (error?.code === 11000) {
-        settings = await SavingsSettings.findOne({ year: targetYear, status: 'active' });
-      } else {
-        throw error;
-      }
-    }
-  }
+  // If not found and requesting current year, DO NOT create default - return null
+  // This ensures no implicit defaults are created
 
   // If still not found, fall back to latest active settings (for backward compatibility)
   if (!settings) {
     settings = await SavingsSettings.findOne({ status: 'active' }).sort({ year: -1 });
-  }
-
-  // If still no settings at all, create for current year
-  if (!settings) {
-    settings = await SavingsSettings.create({ year: currentDhakaYear(), status: 'active' });
   }
 
   return settings;
@@ -266,6 +251,7 @@ export async function updateSavingsSettings(payload, actor, req) {
 
 /** Plain values needed by the savings calculation helpers. */
 export function settingsRules(settings) {
+  if (!settings) return null;
   return {
     year: settings.year,
     status: settings.status,
