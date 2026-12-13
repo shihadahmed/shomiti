@@ -4,6 +4,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { initializeDefaultRoles } from './services/role.service.js';
 import User from './models/User.js';
 import SavingsScheme from './models/SavingsScheme.js';
+import SavingsSettings from './models/SavingsSettings.js';
 import { ensureChartOfAccounts } from './services/ledger.service.js';
 import { hashPassword } from './utils/password.js';
 import { ROLES, BUSINESS_RULES, SAVINGS_TYPES } from './config/constants.js';
@@ -105,6 +106,9 @@ async function seedDefaultData() {
 async function start() {
   try {
     await connectDB();
+    // Sync indexes to drop any stale unique indexes (e.g., old singleton index)
+    await SavingsSettings.syncIndexes();
+    console.info('[seed] SavingsSettings indexes synced');
     await initializeDefaultRoles();
     await seedDefaultData();
     server = app.listen(config.port, () => {
