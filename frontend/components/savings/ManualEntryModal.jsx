@@ -41,34 +41,161 @@ export function ManualEntryModal({
   prefilledMember = null,
 }) {
   const { tr } = useLang();
+  const [yearlyPolicies, setYearlyPolicies] = useState([]);
+  const [activePolicy, setActivePolicy] = useState(null);
+
+  const currentYear = new Date().getFullYear();
+  const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+
+  // Load configured yearly savings rules from database when modal opens
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+
+    Promise.all([
+      apiGet('/savings/settings').catch(() => null),
+      apiGet('/savings/settings/history').catch(() => null),
+    ]).then(([activeRes, historyRes]) => {
+      if (!active) return;
+      const currentSettings =
+        activeRes?.data?.settings || activeRes?.settings || activeRes?.data || null;
+      const historyList =
+        historyRes?.data?.items ||
+        historyRes?.data?.history ||
+        historyRes?.items ||
+        historyRes?.history ||
+        (Array.isArray(historyRes?.data) ? historyRes.data : []);
+
+      setActivePolicy(currentSettings);
+      setYearlyPolicies(Array.isArray(historyList) ? historyList : []);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  // Build year options strictly from database-configured policies (no hardcoded years or arbitrary offsets)
+  const yearOptions = useMemo(() => {
+    const dbYears = yearlyPolicies
+      .map((item) => Number(item.year))
+      .filter((yr) => Number.isInteger(yr) && yr > 0);
+
+    if (activePolicy?.year && !dbYears.includes(Number(activePolicy.year))) {
+      dbYears.push(Number(activePolicy.year));
+    }
+
+    const uniqueSortedYears =
+      dbYears.length > 0
+        ? Array.from(new Set(dbYears)).sort((a, b) => b - a)
+        : [currentYear];
+
+    return uniqueSortedYears.map((yr) => ({
+      value: String(yr),
+      label: String(yr),
+    }));
+  }, [yearlyPolicies, activePolicy, currentYear]);
+
+  // Parse YYYY-H1 / YYYY-H2 for Half-Yearly selectors
+  const parsedHalfYearly = useMemo(() => {
+    const defaultYear =
+      yearOptions[0]?.value || String(activePolicy?.year || currentYear);
+    const defaultHalf = Number(currentMonth) <= 6 ? 'H1' : 'H2';
+
+    const match = String(form.period || '').match(/^(\d{4})-(H[12])$/i);
+    if (match) {
+      return { year: match[1], half: match[2].toUpperCase() };
+    }
+    return { year: defaultYear, half: defaultHalf };
+  }, [form.period, yearOptions, activePolicy, currentYear, currentMonth]);
+
+  // Set default period format when modal opens or savingsType changes
+  useEffect(() => {
+    if (!open) return;
+    if (form.savingsType === 'monthly' && !/^\d{4}-\d{2}$/.test(String(form.period || ''))) {
+      onChange('period', `${currentYear}-${currentMonth}`);
+    } else if (
+      form.savingsType === 'half_yearly' &&
+      !/^\d{4}-H[12]$/i.test(String(form.period || ''))
+    ) {
+      onChange('period', `${parsedHalfYearly.year}-${parsedHalfYearly.half}`);
+    }
+  }, [open, form.savingsType]);
+
+  // Automatically resolve & populate amount based on selected year & savingsType from DB rules
+  useEffect(() => {
+    if (!open) return;
+    if (form.savingsType === 'one_time' || form.isCustomAmount) return;
+
+    const yearMatch = String(form.period || '').match(/^(\d{4})/);
+    const targetYear = yearMatch ? Number(yearMatch[1]) : currentYear;
+
+    const matchedPolicy =
+      yearlyPolicies.find((p) => Number(p.year) === targetYear) || activePolicy;
+
+    if (!matchedPolicy) return;
+
+    const paisa =
+      form.savingsType === 'half_yearly'
+        ? matchedPolicy.halfYearlyPrincipalPaisa
+        : matchedPolicy.monthlyPrincipalPaisa;
+
+    if (Number.isFinite(Number(paisa)) && Number(paisa) > 0) {
+      const takaString = String(Number(paisa) / 100);
+      if (String(form.amount || '') !== takaString) {
+        onChange('amount', takaString);
+      }
+    }
+  }, [
+    open,
+    form.savingsType,
+    form.period,
+    form.isCustomAmount,
+    yearlyPolicies,
+    activePolicy,
+    currentYear,
+  ]);
 
   // Debounced member search
   useEffect(() => {
+    if (prefilledMember) return undefined;
     const timer = setTimeout(() => {
       onMemberSearch(memberSearch);
     }, 300);
     return () => clearTimeout(timer);
-  }, [memberSearch, onMemberSearch]);
-
-  const handleMethodChange = (method) => {
-    onChange('method', method);
-  };
+  }, [memberSearch, onMemberSearch, prefilledMember]);
 
   const handleSavingsTypeChange = (type) => {
     onChange('savingsType', type);
-    // Reset custom amount flag when switching types
     if (type !== 'one_time') {
       onChange('isCustomAmount', false);
     }
+    if (type === 'monthly') {
+      onChange('period', `${currentYear}-${currentMonth}`);
+    } else if (type === 'half_yearly') {
+      onChange('period', `${parsedHalfYearly.year}-${parsedHalfYearly.half}`);
+    } else if (type === 'one_time') {
+      onChange('period', new Date().toISOString().slice(0, 10));
+      onChange('amount', '');
+    }
   };
 
-  // If prefilledPeriods are provided and savingsType is monthly, show multi-select
+  const handleHalfYearlyYearChange = (newYear) => {
+    onChange('period', `${newYear}-${parsedHalfYearly.half}`);
+  };
+
+  const handleHalfYearlyTermChange = (newHalf) => {
+    onChange('period', `${parsedHalfYearly.year}-${newHalf}`);
+  };
+
   const showMultiSelect = form.savingsType === 'monthly' && prefilledPeriods.length > 0;
+  const isMobileWallet = ['bkash', 'nagad', 'rocket'].includes(form.method);
+  const isAmountLocked = form.savingsType !== 'one_time' && !form.isCustomAmount;
 
   return (
     <Modal isOpen={open} onClose={onClose} title={tr('savings.manualEntry')} size="lg">
-      <form onSubmit={onSubmit} className="space-y-5">
-        {/* Member Search */}
+      <form onSubmit={onSubmit} className="space-y-6">
+        {/* Step 1: Member Selection */}
         <FormSection title={tr('savings.selectMember')}>
           {!prefilledMember && (
             <div className="relative">
