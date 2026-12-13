@@ -205,51 +205,57 @@ export function ManualEntryModal({
                 value={memberSearch}
                 onChange={(e) => onChange('memberSearch', e.target.value)}
                 placeholder={tr('savings.memberSearchPlaceholder')}
-                required
+                required={!form.memberId}
               />
               {memberSearchLoading && (
                 <div className="absolute right-3 top-[38px] flex items-center gap-1.5 text-xs text-brand-500">
                   <span className="animate-spin">⟳</span>
-                  {tr('common.searching')}
+                  <span>{tr('common.searching')}</span>
                 </div>
               )}
             </div>
           )}
-          {!prefilledMember && memberSearchResults.length > 0 && (
-            <div className="mt-3 max-h-48 overflow-y-auto border border-brand-200 rounded-xl bg-white">
+
+          {!prefilledMember && !form.memberId && memberSearchResults.length > 0 && (
+            <div className="mt-2.5 max-h-48 overflow-y-auto rounded-xl border border-brand-200 bg-white shadow-sm">
               {memberSearchResults.map((member) => (
                 <button
                   type="button"
                   key={member._id}
                   onClick={() => onSelectMember(member)}
-                  className="w-full px-4 py-3 text-left hover:bg-brand-50 transition flex items-center gap-3 border-b border-brand-100 last:border-0"
+                  className="flex w-full items-center gap-3 border-b border-brand-100 px-4 py-2.5 text-left transition last:border-0 hover:bg-brand-50"
                 >
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-brand-900 truncate">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-brand-900">
                       {member.fullNameBn || member.fullName}
                     </p>
-                    <p className="text-xs text-brand-500 font-mono">
+                    <p className="font-mono text-xs text-brand-500">
                       {tr('members.code')}: {member.code} · {tr('members.phone')}: {member.phone}
                     </p>
                   </div>
-                  <Icon name="check" className="h-5 w-5 text-brand-600" />
+                  <Icon name="check" className="h-4 w-4 text-brand-600" />
                 </button>
               ))}
             </div>
           )}
+
           {(form.memberId || prefilledMember) && (
-            <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+            <div className="mt-2.5 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3">
               <div>
-                <p className="font-medium text-emerald-800">{tr('savings.memberSelected')}</p>
-                <p className="text-xs text-emerald-600 font-mono">
-                  {prefilledMember ? `${prefilledMember.fullNameBn || prefilledMember.fullName} (${prefilledMember.code})` : form.memberSearch}
+                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                  {tr('savings.memberSelected')}
+                </p>
+                <p className="mt-0.5 text-sm font-medium text-emerald-950">
+                  {prefilledMember
+                    ? `${prefilledMember.fullNameBn || prefilledMember.fullName} (${prefilledMember.code})`
+                    : form.memberSearch}
                 </p>
               </div>
               {!prefilledMember && (
                 <button
                   type="button"
                   onClick={() => onChange('memberId', '')}
-                  className="text-emerald-600 hover:text-emerald-800 text-sm font-medium"
+                  className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
                 >
                   {tr('common.change')}
                 </button>
@@ -258,182 +264,258 @@ export function ManualEntryModal({
           )}
         </FormSection>
 
-        {/* Savings Type & Period */}
+        {/* Step 2: Savings Type & Period */}
         <FormSection title={tr('savings.entryDetails')}>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-4">
+            {/* Savings Type Segmented Buttons */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-brand-700 mb-1">
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-brand-700">
                 {tr('savings.savingsType')}
               </label>
-              <div className="flex flex-wrap gap-2">
-                {SAVINGS_TYPES.map((type) => (
-                  <button
-                    type="button"
-                    key={type.value}
-                    onClick={() => handleSavingsTypeChange(type.value)}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium transition ${
-                      form.savingsType === type.value
-                        ? 'bg-brand-700 text-white shadow-sm'
-                        : 'bg-brand-50 text-brand-700 hover:bg-brand-100 border border-brand-200'
-                    }`}
-                  >
-                    {tr(type.label)}
-                  </button>
-                ))}
+              <div className="grid grid-cols-3 gap-2">
+                {SAVINGS_TYPES.map((type) => {
+                  const active = form.savingsType === type.value;
+                  return (
+                    <button
+                      type="button"
+                      key={type.value}
+                      onClick={() => handleSavingsTypeChange(type.value)}
+                      className={`rounded-xl px-3 py-2.5 text-center text-sm font-semibold transition ${
+                        active
+                          ? 'bg-brand-700 text-white shadow-sm'
+                          : 'border border-brand-200 bg-brand-50/60 text-brand-700 hover:bg-brand-100'
+                      }`}
+                    >
+                      {tr(type.label)}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
+            {/* Period Input by Type */}
             {showMultiSelect ? (
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-700 mb-1">
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-brand-700">
                   {tr('savings.periods')}
                 </label>
-                <div className="max-h-48 overflow-y-auto border border-brand-200 rounded-xl bg-white p-2">
+                <div className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-brand-200 bg-white p-2.5 sm:grid-cols-3">
                   {prefilledPeriods.map((period) => (
-                    <label key={period} className="flex items-center gap-2 cursor-pointer p-2 hover:bg-brand-50 rounded-lg">
+                    <label
+                      key={period}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-brand-100 px-2.5 py-2 hover:bg-brand-50"
+                    >
                       <input
                         type="checkbox"
                         checked={selectedPeriods.includes(period)}
                         onChange={(e) => onSelectionChange(period, e.target.checked)}
                         className="rounded border-brand-300 text-brand-700 focus:ring-brand-500"
                       />
-                      <span className="text-sm text-brand-700 font-medium">
-                        {period}
-                      </span>
+                      <span className="font-mono text-xs font-semibold text-brand-800">{period}</span>
                     </label>
                   ))}
                 </div>
                 <p className="mt-1 text-xs text-brand-500">{tr('savings.selectMonthsHint')}</p>
               </div>
+            ) : form.savingsType === 'monthly' ? (
+              <Input
+                label={tr('savings.period')}
+                type="month"
+                value={form.period || ''}
+                onChange={(e) => onChange('period', e.target.value)}
+                hint={tr('savings.monthlyPeriodHint')}
+                required
+              />
+            ) : form.savingsType === 'half_yearly' ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Select
+                  label={tr('savings.configYear') || 'Year'}
+                  value={parsedHalfYearly.year}
+                  onChange={(e) => handleHalfYearlyYearChange(e.target.value)}
+                  options={yearOptions}
+                  required
+                />
+                <Select
+                  label={tr('savings.halfPeriod') || 'Half-Year Term'}
+                  value={parsedHalfYearly.half}
+                  onChange={(e) => handleHalfYearlyTermChange(e.target.value)}
+                  options={[
+                    { value: 'H1', label: 'H1 (January – June)' },
+                    { value: 'H2', label: 'H2 (July – December)' },
+                  ]}
+                  required
+                />
+              </div>
             ) : (
               <Input
                 label={tr('savings.period')}
-                type="text"
-                value={form.period}
+                type="date"
+                value={form.period || ''}
                 onChange={(e) => onChange('period', e.target.value)}
-                placeholder={form.savingsType === 'monthly' ? 'YYYY-MM' : form.savingsType === 'half_yearly' ? 'YYYY-H1/YYYY-H2' : tr('savings.periodPlaceholder')}
-                hint={form.savingsType === 'monthly' ? tr('savings.monthlyPeriodHint') : form.savingsType === 'half_yearly' ? tr('savings.halfYearlyPeriodHint') : tr('savings.oneTimePeriodHint')}
+                hint={tr('savings.oneTimePeriodHint')}
                 required
               />
             )}
-          </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 mt-4">
-            {!showMultiSelect && (
+            {/* Amount & Payment Date */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {!showMultiSelect && (
+                <Input
+                  label={tr('savings.amount')}
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={form.amount}
+                  onChange={(e) => onChange('amount', e.target.value)}
+                  readOnly={isAmountLocked}
+                  hint={
+                    form.savingsType === 'one_time' || form.isCustomAmount
+                      ? tr('savings.customAmountHint')
+                      : tr('savings.fixedAmountHint')
+                  }
+                  required
+                />
+              )}
+
               <Input
-                label={tr('savings.amount')}
-                type="number"
-                min="0.01"
-                step="0.01"
-                inputMode="decimal"
-                value={form.amount}
-                onChange={(e) => onChange('amount', e.target.value)}
-                hint={form.savingsType === 'one_time' || form.isCustomAmount ? tr('savings.customAmountHint') : tr('savings.fixedAmountHint')}
-                required
+                label={tr('savings.paidAt')}
+                type="date"
+                value={form.paidAt}
+                onChange={(e) => onChange('paidAt', e.target.value)}
+                hint={tr('savings.paidAtHint')}
               />
-            )}
+            </div>
 
-            {form.savingsType !== 'one_time' && !showMultiSelect && (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.isCustomAmount}
-                  onChange={(e) => onChange('isCustomAmount', e.target.checked)}
-                  className="rounded border-brand-300 text-brand-700 focus:ring-brand-500"
-                />
-                <span className="text-sm text-brand-700">{tr('savings.customAmountLabel')}</span>
+            {/* Logical Toggle Checkboxes */}
+            {(form.savingsType !== 'one_time' && !showMultiSelect) || form.savingsType === 'monthly' ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {form.savingsType !== 'one_time' && !showMultiSelect && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-brand-200/80 bg-brand-50/40 p-3 transition hover:bg-brand-50">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.isCustomAmount)}
+                      onChange={(e) => onChange('isCustomAmount', e.target.checked)}
+                      className="mt-0.5 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
+                    />
+                    <span className="text-xs font-medium text-brand-800">
+                      {tr('savings.customAmountLabel')}
+                    </span>
+                  </label>
+                )}
+
+                {form.savingsType === 'monthly' && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-brand-200/80 bg-brand-50/40 p-3 transition hover:bg-brand-50">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(waiveLateFee)}
+                      onChange={(e) => onWaiveChange(e.target.checked)}
+                      className="mt-0.5 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
+                    />
+                    <span>
+                      <span className="block text-xs font-semibold text-brand-800">
+                        {tr('savings.waiveLateFee')}
+                      </span>
+                      <span className="block text-[11px] text-brand-500">
+                        {tr('savings.waiveLateFeeHint')}
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+            ) : null}
+
+            {/* Payment Method Selector */}
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-brand-700">
+                {tr('savings.method')}
               </label>
-            )}
-
-            {form.savingsType === 'monthly' && (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={waiveLateFee}
-                  onChange={(e) => onWaiveChange(e.target.checked)}
-                  className="mt-1 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
-                />
-                <span>
-                  <span className="block text-sm font-medium text-brand-800">{tr('savings.waiveLateFee')}</span>
-                  <span className="block text-xs text-brand-500">{tr('savings.waiveLateFeeHint')}</span>
-                </span>
-              </label>
-            )}
-
-            <Select
-              label={tr('savings.method')}
-              value={form.method}
-              onChange={(e) => handleMethodChange(e.target.value)}
-              options={PAYMENT_METHODS.map((m) => ({ value: m.value, label: tr(m.label) }))}
-              required
-            />
-
-            <Input
-              label={tr('savings.paidAt')}
-              type="date"
-              value={form.paidAt}
-              onChange={(e) => onChange('paidAt', e.target.value)}
-              hint={tr('savings.paidAtHint')}
-            />
+              <div className="flex flex-wrap gap-2">
+                {PAYMENT_METHODS.map((m) => {
+                  const active = form.method === m.value;
+                  return (
+                    <button
+                      type="button"
+                      key={m.value}
+                      onClick={() => onChange('method', m.value)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-brand-700 text-white shadow-sm'
+                          : 'border border-brand-200 bg-white text-brand-700 hover:bg-brand-50'
+                      }`}
+                    >
+                      {tr(m.label)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </FormSection>
 
-        {/* Payment Details (conditional) */}
-        {(form.method === 'bkash' || form.method === 'nagad' || form.method === 'rocket') && (
+        {/* Step 3: Conditional Payment Details */}
+        {isMobileWallet && (
           <FormSection title={tr('savings.mobilePaymentDetails')}>
-            <Input
-              label={tr('savings.senderNumber')}
-              type="tel"
-              value={form.senderNumber}
-              onChange={(e) => onChange('senderNumber', e.target.value)}
-              placeholder="017XXXXXXXX"
-              hint={tr('savings.senderNumberHint')}
-            />
-            <Input
-              label={tr('savings.providerRef')}
-              type="text"
-              value={form.providerRef}
-              onChange={(e) => onChange('providerRef', e.target.value)}
-              placeholder={tr('savings.providerRefPlaceholder')}
-              hint={tr('savings.providerRefHint')}
-            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                label={tr('savings.senderNumber')}
+                type="tel"
+                value={form.senderNumber}
+                onChange={(e) => onChange('senderNumber', e.target.value)}
+                placeholder="017XXXXXXXX"
+                hint={tr('savings.senderNumberHint')}
+              />
+              <Input
+                label={tr('savings.providerRef')}
+                type="text"
+                value={form.providerRef}
+                onChange={(e) => onChange('providerRef', e.target.value)}
+                placeholder={tr('savings.providerRefPlaceholder')}
+                hint={tr('savings.providerRefHint')}
+              />
+            </div>
           </FormSection>
         )}
 
         {form.method === 'bank_transfer' && (
           <FormSection title={tr('savings.bankTransferDetails')}>
-            <Input
-              label={tr('savings.bankName')}
-              type="text"
-              value={form.bankName}
-              onChange={(e) => onChange('bankName', e.target.value)}
-              placeholder={tr('savings.bankNamePlaceholder')}
-              hint={tr('savings.bankNameHint')}
-            />
-            <Input
-              label={tr('savings.providerRef')}
-              type="text"
-              value={form.providerRef}
-              onChange={(e) => onChange('providerRef', e.target.value)}
-              placeholder={tr('savings.providerRefPlaceholder')}
-              hint={tr('savings.providerRefHint')}
-            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                label={tr('savings.bankName')}
+                type="text"
+                value={form.bankName}
+                onChange={(e) => onChange('bankName', e.target.value)}
+                placeholder={tr('savings.bankNamePlaceholder')}
+                hint={tr('savings.bankNameHint')}
+              />
+              <Input
+                label={tr('savings.providerRef')}
+                type="text"
+                value={form.providerRef}
+                onChange={(e) => onChange('providerRef', e.target.value)}
+                placeholder={tr('savings.providerRefPlaceholder')}
+                hint={tr('savings.providerRefHint')}
+              />
+            </div>
           </FormSection>
         )}
 
-        {/* Remarks */}
+        {/* Step 4: Remarks */}
         <FormSection title={tr('savings.remarks')}>
           <textarea
             value={form.note}
             onChange={(e) => onChange('note', e.target.value)}
             placeholder={tr('savings.notePlaceholder')}
-            rows={3}
-            className="w-full px-3 py-2 border border-brand-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition"
+            rows={2}
+            className="w-full rounded-xl border border-brand-200 px-3.5 py-2.5 text-sm transition focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
           />
         </FormSection>
 
         {error && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm" role="alert">
+          <div
+            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700"
+            role="alert"
+          >
             {error}
           </div>
         )}
