@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
@@ -28,10 +28,16 @@ export default function HalfYearlyManualEntryPage() {
   const [waiveLateFee, setWaiveLateFee] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [periods, setPeriods] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [showMemberDropdown, setShowMemberDropdown] = useState(false);
   const [memberResults, setMemberResults] = useState([]);
+
+  // Fetch configured years from SavingsSettings history
+  const { data: historyData, loading: historyLoading, error: historyError } = useApi(
+    '/savings/settings/history',
+    undefined,
+    { enabled: true }
+  );
 
   // Initialize paidAt to today
   useEffect(() => {
@@ -39,27 +45,38 @@ export default function HalfYearlyManualEntryPage() {
     setPaidAt(today);
   }, []);
 
-  // Generate available half-yearly periods from fixed start year to current
-  useEffect(() => {
-    const generatePeriods = () => {
-      const startYear = 2025; // fixed default start year
-      const currentYear = new Date().getFullYear();
-      const currentMonth = new Date().getMonth() + 1;
-      const currentHalf = currentMonth <= 6 ? 'H1' : 'H2';
-      
-      const generated = [];
-      for (let y = startYear; y <= currentYear; y++) {
-        const halves = y === currentYear 
-          ? (currentHalf === 'H1' ? ['H1'] : ['H1', 'H2']) 
-          : ['H1', 'H2'];
+  // Build half-yearly periods from database-configured years (fallback to current year only if no rules exist)
+  const periods = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const currentMonth = new Date().getMonth() + 1;
+    const currentHalf = currentMonth <= 6 ? 'H1' : 'H2';
+
+    // Extract unique years from SavingsSettings history
+    const historyYears = (historyData?.history || [])
+      .map((item) => Number(item.year))
+      .filter((yr) => Number.isInteger(yr) && yr > 0);
+
+    // If no configured years in database, fall back to current year only
+    const availableYears = historyYears.length > 0
+      ? Array.from(new Set(historyYears)).sort((a, b) => b - a)
+      : [currentYear];
+
+    const generated = [];
+    for (const y of availableYears) {
+      // For the current year, only include halves up to the current half
+      if (y === currentYear) {
+        const halves = currentHalf === 'H1' ? ['H1'] : ['H1', 'H2'];
         for (const h of halves) {
           generated.push(`${y}-${h}`);
         }
+      } else {
+        // For past years, include both halves
+        generated.push(`${y}-H1`);
+        generated.push(`${y}-H2`);
       }
-      setPeriods(generated);
-    };
-    generatePeriods();
-  }, []);
+    }
+    return generated;
+  }, [historyData?.history]);
 
   // Member search
   useEffect(() => {
