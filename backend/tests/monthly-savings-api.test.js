@@ -291,26 +291,31 @@ describe('monthly savings API responses', () => {
     assert.equal(res.status, 403);
   });
 
-  test('settings are readable with manual-entry permission and writable for the start month', async () => {
+  test('settings are readable but cannot be updated for existing year (strict immutability)', async () => {
     const getRes = await withAuth(request(app).get(`/api/savings/settings?year=${TEST_YEAR}`), manualStaffToken);
     assert.equal(getRes.status, 200);
 
+    // Attempt to update start period for existing year - should be rejected with 409
     const patchRes = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
       .send({ year: TEST_YEAR, savingsStartPeriod: '2025-10' });
-    assert.equal(patchRes.status, 200);
-    assert.equal(patchRes.body.data.settings.savingsStartPeriod, '2025-10');
+    assert.equal(patchRes.status, 409);
+    assert.equal(patchRes.body.error.code, 'CONFIG_YEAR_EXISTS');
   });
 
-  test('manual-entry permission cannot change a rate', async () => {
+  test('manual-entry permission cannot change a rate for existing year', async () => {
     const res = await withAuth(request(app).patch('/api/savings/settings'), manualStaffToken)
       .send({ year: TEST_YEAR, monthlyPrincipalPaisa: 1200000 });
-    assert.equal(res.status, 403);
+    // Should be 409 (year exists) not 403 (permission denied) because year exists check comes first
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'CONFIG_YEAR_EXISTS');
   });
 
-  test('configure permission can change a rate', async () => {
+  test('configure permission cannot change a rate for existing year (strict immutability)', async () => {
     const res = await withAuth(request(app).patch('/api/savings/settings'), configureStaffToken)
       .send({ year: TEST_YEAR, monthlyPrincipalPaisa: 1200000 });
-    assert.equal(res.status, 200);
+    // Should be 409 (year exists) - strict immutability prevents any updates to existing years
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'CONFIG_YEAR_EXISTS');
   });
 
   test('a member cannot pay a past monthly period', async () => {
