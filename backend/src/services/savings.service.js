@@ -334,7 +334,17 @@ export async function ensureSavingsDue(
     throw ApiError.conflict('Only active members can have dues.', 'MEMBER_NOT_ACTIVE');
   }
 
-  const effectiveRules = rules || settingsRules(await getSavingsSettings());
+  let effectiveRules = rules;
+  if (!effectiveRules) {
+    const settings = await getSavingsSettings();
+    if (!settings) {
+      throw ApiError.badRequest(
+        'No savings configuration exists. Create a configuration before creating dues.',
+        'NO_SAVINGS_CONFIG',
+      );
+    }
+    effectiveRules = settingsRules(settings);
+  }
   const principalPaisa = getPrincipalForType(savingsType, effectiveRules);
   if (principalPaisa === 0 && savingsType !== SAVINGS_TYPES.ONE_TIME) {
     throw ApiError.badRequest('Invalid savings type for fixed dues.', 'INVALID_SAVINGS_TYPE');
