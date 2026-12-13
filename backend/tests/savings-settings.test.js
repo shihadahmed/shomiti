@@ -275,6 +275,11 @@ describe('due generation with year-matched config', () => {
   });
 
   test('notifies linked member users when a due is generated', async () => {
+    await updateSavingsSettings(
+      { year: FUTURE_YEAR, monthlyPrincipalPaisa: 1000000, halfYearlyPrincipalPaisa: 5000000, monthlyDueDay: 20, lateFeePercent: 5 },
+      admin,
+      null,
+    );
     const member = await Member.create(baseMember());
     await User.create({
       name: 'Linked Member',
@@ -287,17 +292,23 @@ describe('due generation with year-matched config', () => {
       memberId: member._id,
     });
 
-    await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, { notify: true });
+    await generateDuesForPeriod('half_yearly', FUTURE_HALF, admin, null, { notify: true });
 
     const notification = await Notification.findOne({
       type: 'due_generated',
       user: { $exists: true },
     }).lean();
     assert.ok(notification, 'expected a due_generated notification');
-    assert.match(notification.message, /2030-H1/);
+    assert.match(notification.message, new RegExp(FUTURE_HALF));
   });
 
   test('notifies when a due becomes overdue with the late fee', async () => {
+    // Create config for TEST_YEAR (past year for overdue test)
+    await updateSavingsSettings(
+      { year: TEST_YEAR, monthlyPrincipalPaisa: 1000000, halfYearlyPrincipalPaisa: 5000000, monthlyDueDay: 20, lateFeePercent: 5 },
+      admin,
+      null,
+    );
     const member = await Member.create(baseMember());
     const linked = await User.create({
       name: 'Overdue Member',
@@ -310,21 +321,25 @@ describe('due generation with year-matched config', () => {
       memberId: member._id,
     });
 
+    // Create a past half-yearly due manually (using TEST_YEAR which has config)
+    const pastHalf = `${TEST_YEAR}-H1`;
     await SavingsDue.create({
       dueNo: `DUE-OVERDUE-${Date.now()}`,
       member: member._id,
       savingsType: 'half_yearly',
-      period: '2020-H1',
+      period: pastHalf,
       principalPaisa: 5000000,
       lateFeePaisa: 0,
       totalDuePaisa: 5000000,
       lateFeePercent: 5,
-      dueDate: new Date('2020-07-01T00:00:00.000Z'),
+      dueDate: new Date(`${TEST_YEAR}-07-01T00:00:00.000Z`),
       status: 'due',
       createdBy: admin._id,
     });
 
-    await refreshOverdueDues(new Date('2030-01-01T00:00:00.000Z'), { notify: true });
+    // Refresh overdue with a future date - use year after TEST_YEAR to ensure it's past due
+    const futureDate = new Date(`${NEXT_YEAR + 1}-01-01T00:00:00.000Z`);
+    await refreshOverdueDues(futureDate, { notify: true });
 
     const notification = await Notification.findOne({
       type: 'due_overdue',
