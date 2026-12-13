@@ -69,7 +69,7 @@ export default function SettingsPage() {
     { enabled: isAuthenticated && activeTab === 'audit' }
   );
 
-  const canManageSavings = hasPermission('savings.configure') || hasPermission('savings.manual_entry_all');
+  const canManageSavings = hasPermission('savings.configure') || hasPermission('savings.manual_entry_all') || hasRole('super_admin', 'admin');
   const canConfigureRates = hasPermission('savings.configure');
   const { data: savingsData, loading: savingsLoading, error: savingsError, reload: reloadSavings } = useApi(
     '/savings/settings',

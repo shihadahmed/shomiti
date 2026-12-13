@@ -56,7 +56,8 @@ export default function SavingsPage() {
   const { tr, lang } = useLang();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasPermission = useAuthStore((state) => state.hasPermission);
-  const canManualEntry = hasPermission('savings.manual_entry_all');
+  const hasRole = useAuthStore((state) => state.hasRole);
+  const canManualEntry = hasPermission('savings.manual_entry_all') || hasRole('super_admin', 'admin');
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
