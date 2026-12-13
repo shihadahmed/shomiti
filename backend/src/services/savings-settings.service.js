@@ -135,8 +135,11 @@ export async function getSavingsSettingsHistory() {
 
 /**
  * Create or update savings settings for a specific year.
- * When creating/activating a new year's config, all other active configs are deactivated.
- * Past inactive configs cannot be edited.
+ * STRICT IMMUTABILITY: If a configuration record already exists for that year
+ * (whether active or inactive), strictly reject with 409 Conflict.
+ * When creating rules for a new year, automatically mark all previously
+ * active configurations as inactive, save the new year as active, and
+ * record the change in AuditLog.
  */
 export async function updateSavingsSettings(payload, actor, req) {
   const RATE_FIELDS = ['monthlyPrincipalPaisa', 'halfYearlyPrincipalPaisa', 'monthlyDueDay', 'lateFeePercent'];
@@ -163,48 +166,18 @@ export async function updateSavingsSettings(payload, actor, req) {
     );
   }
 
-  // Check if we're trying to edit an existing config
+  // STRICT IMMUTABILITY: Check if ANY config exists for this year (active or inactive)
   const existingSettings = await SavingsSettings.findOne({ year: targetYear });
 
   if (existingSettings) {
-    // Prevent editing inactive (past) configurations
-    if (existingSettings.status === 'inactive') {
-      throw ApiError.forbidden(
-        'Cannot edit historical (inactive) savings configurations. They are preserved for audit integrity.',
-        'CANNOT_EDIT_INACTIVE_CONFIG',
-      );
-    }
-
-    // Updating existing active config for this year
-    const before = existingSettings.toObject();
-    const updates = normalizeUpdates(payload);
-
-    // Snapshot rule for savingsStartConfiguredAt
-    const hadStart = Boolean(existingSettings.savingsStartPeriod);
-    const nextStart = updates.savingsStartPeriod;
-    if (!hadStart && nextStart) {
-      updates.savingsStartConfiguredAt = new Date();
-    } else if (hadStart && nextStart === null) {
-      updates.savingsStartConfiguredAt = null;
-    }
-
-    Object.assign(existingSettings, updates, { updatedBy: actor?._id });
-    await existingSettings.save();
-
-    await writeAudit({
-      actor: actor?._id,
-      action: 'savings_settings.updated',
-      entityType: 'SavingsSettings',
-      entityId: existingSettings._id,
-      before,
-      after: existingSettings.toObject(),
-      req,
-    });
-
-    return existingSettings;
+    // Reject ANY attempt to create/update a year that already has a config
+    throw ApiError.conflict(
+      'Rules for this year already exist and cannot be overwritten. Add rules for a new year instead.',
+      'CONFIG_YEAR_EXISTS',
+    );
   }
 
-  // Creating new config for this year
+  // Creating new config for a NEW year - this is the only allowed path
   // First, deactivate all currently active configs
   await SavingsSettings.updateMany(
     { status: 'active' },
