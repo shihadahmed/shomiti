@@ -89,26 +89,99 @@ describe('savings settings - strict immutability', () => {
       null,
     );
 
-    assert.equal(updated.monthlyPrincipalPaisa, 1200000);
-    assert.equal(updated.monthlyDueDay, 25);
-    assert.equal(updated.lateFeePercent, 7.5);
+    assert.equal(created.year, TEST_YEAR);
+    assert.equal(created.status, 'active');
+    assert.equal(created.monthlyPrincipalPaisa, 1200000);
+    assert.equal(created.monthlyDueDay, 25);
+    assert.equal(created.lateFeePercent, 7.5);
 
-    const audit = await AuditLog.findOne({ action: 'savings_settings.updated' }).lean();
+    const audit = await AuditLog.findOne({ action: 'savings_settings.created' }).lean();
     assert.ok(audit, 'expected a settings audit entry');
-    assert.equal(audit.before.monthlyPrincipalPaisa, 1000000);
-    assert.equal(audit.before.monthlyDueDay, 20);
-    assert.equal(audit.after.monthlyPrincipalPaisa, 1200000);
-    assert.equal(audit.after.monthlyDueDay, 25);
+    assert.equal(audit.before, null);
+    assert.equal(audit.after.year, TEST_YEAR);
+    assert.equal(audit.after.status, 'active');
   });
 
-  test('rejects an invalid due day', async () => {
+  test('rejects creating settings for a year that already has a config (409 Conflict)', async () => {
+    // First create
+    await updateSavingsSettings(
+      {
+        year: TEST_YEAR,
+        monthlyPrincipalPaisa: 1200000,
+        halfYearlyPrincipalPaisa: 6000000,
+        monthlyDueDay: 25,
+        lateFeePercent: 7.5,
+      },
+      admin,
+      null,
+    );
+
+    // Attempt to create again for same year - should fail
+    await assert.rejects(
+      () => updateSavingsSettings(
+        {
+          year: TEST_YEAR,
+          monthlyPrincipalPaisa: 1500000,
+          halfYearlyPrincipalPaisa: 7000000,
+          monthlyDueDay: 28,
+          lateFeePercent: 10,
+        },
+        admin,
+        null,
+      ),
+      (error) => error.code === 'CONFIG_YEAR_EXISTS',
+      'expected 409 conflict for existing year'
+    );
+  });
+
+  test('creating a new year deactivates previous active config', async () => {
+    // Create config for TEST_YEAR
+    const first = await updateSavingsSettings(
+      {
+        year: TEST_YEAR,
+        monthlyPrincipalPaisa: 1000000,
+        halfYearlyPrincipalPaisa: 5000000,
+        monthlyDueDay: 20,
+        lateFeePercent: 5,
+      },
+      admin,
+      null,
+    );
+    assert.equal(first.status, 'active');
+
+    // Create config for NEXT_YEAR
+    const second = await updateSavingsSettings(
+      {
+        year: NEXT_YEAR,
+        monthlyPrincipalPaisa: 1200000,
+        halfYearlyPrincipalPaisa: 6000000,
+        monthlyDueDay: 25,
+        lateFeePercent: 7.5,
+      },
+      admin,
+      null,
+    );
+    assert.equal(second.status, 'active');
+    assert.equal(second.year, NEXT_YEAR);
+
+    // Verify first is now inactive
+    const firstReloaded = await SavingsSettings.findById(first._id).lean();
+    assert.equal(firstReloaded.status, 'inactive');
+    assert.ok(firstReloaded.deactivatedAt instanceof Date);
+
+    // Verify second is active
+    const secondReloaded = await SavingsSettings.findById(second._id).lean();
+    assert.equal(secondReloaded.status, 'active');
+  });
+
+  test('rejects invalid due day', async () => {
     await assert.rejects(
       () => updateSavingsSettings({ year: TEST_YEAR, monthlyDueDay: 31 }, admin, null),
       /due day/i,
     );
   });
 
-  test('new dues use the configured due day and principal', async () => {
+  test('new dues use the configured due day and principal from year-matched config', async () => {
     await updateSavingsSettings(
       { year: TEST_YEAR, monthlyPrincipalPaisa: 1100000, monthlyDueDay: 25 },
       admin,
