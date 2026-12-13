@@ -362,6 +362,7 @@ export default function SettingsPage() {
               form={savingsForm}
               setForm={setSavingsForm}
               submitting={savingsSubmitting}
+              setSubmitting={setSavingsSubmitting}
               formError={savingsFormError}
               setFormError={setSavingsFormError}
               loading={savingsLoading}
@@ -681,6 +682,7 @@ function SavingsConfigSection({
   form,
   setForm,
   submitting,
+  setSubmitting,
   formError,
   setFormError,
   loading,
