@@ -309,13 +309,9 @@ export default function SettingsPage() {
 
   if (!isAuthenticated) return null;
 
-  const auditLogs = auditData?.items || [];
-  const auditMeta = auditData?.meta || { total: 0, pages: 1 };
-
   const tabs = [
     { value: 'general', label: tr('settings.general') || 'General' },
     ...(canManageSavings ? [{ value: 'savings', label: tr('settings.savingsRules') || 'Savings & Payment Rules' }] : []),
-    ...(hasRole('super_admin') ? [{ value: 'audit', label: tr('settings.audit') || 'Audit Trail' }] : []),
   ];
 
   return (
@@ -323,7 +319,7 @@ export default function SettingsPage() {
       <div className="max-w-6xl mx-auto space-y-6 pb-12">
         <PageHeader
           title={tr('settings.general') || 'Settings'}
-          subtitle={tr('settings.subtitle') || 'Manage your account security, personal preferences, and platform audit records.'}
+          subtitle={tr('settings.subtitle') || 'Manage your account security and personal preferences.'}
         />
 
         <div className="border-b border-brand-200">
@@ -342,17 +338,6 @@ export default function SettingsPage() {
             onLogout={handleLogout}
             currentLang={lang}
             onSelectLang={setLang}
-          />
-        )}
-
-        {activeTab === 'audit' && (
-          <AuditLogView
-            logs={auditLogs}
-            meta={auditMeta}
-            loading={auditLoading}
-            error={auditError}
-            page={auditPage}
-            setPage={setAuditPage}
           />
         )}
 
