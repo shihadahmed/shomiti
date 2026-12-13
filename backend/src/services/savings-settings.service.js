@@ -193,13 +193,31 @@ export async function updateSavingsSettings(payload, actor, req) {
     updates.savingsStartConfiguredAt = new Date();
   }
 
-  const newSettings = await SavingsSettings.create({
-    year: targetYear,
-    status: 'active',
-    ...baseDefaults,
-    ...updates,
-    updatedBy: actor?._id,
-  });
+  let newSettings;
+  try {
+    newSettings = await SavingsSettings.create({
+      year: targetYear,
+      status: 'active',
+      ...updates,
+      updatedBy: actor?._id,
+    });
+  } catch (createError) {
+    // Handle potential race condition where another request created the same year
+    // or partial unique index conflict (shouldn't happen with different years, but just in case)
+    if (createError.code === 11000) {
+      // Check if a config for this year now exists
+      const conflictCheck = await SavingsSettings.findOne({ year: targetYear });
+      if (conflictCheck) {
+        throw ApiError.conflict(
+          'Rules for this year already exist and cannot be overwritten. Add rules for a new year instead.',
+          'CONFIG_YEAR_EXISTS',
+        );
+      }
+      // If no conflict found, re-throw original error
+      throw createError;
+    }
+    throw createError;
+  }
 
   await writeAudit({
     actor: actor?._id,
