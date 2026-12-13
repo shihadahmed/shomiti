@@ -189,7 +189,7 @@ describe('savings settings - strict immutability', () => {
     );
     const member = await Member.create(baseMember());
 
-    const due = await ensureSavingsDue(member._id, 'monthly', '2030-01', admin, null, {
+    const due = await ensureSavingsDue(member._id, 'monthly', `${TEST_YEAR}-01`, admin, null, {
       notify: false,
     });
 
@@ -322,7 +322,7 @@ describe('due generation', () => {
   });
 });
 
-describe('savings start period', () => {
+describe('savings start period with strict immutability', () => {
   const RATE_FIELDS = {
     monthlyPrincipalPaisa: 1200000,
     halfYearlyPrincipalPaisa: 6000000,
