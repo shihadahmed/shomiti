@@ -439,7 +439,14 @@ export async function ensureDuesForPeriod(
   const run = (async () => {
     // Use year-matched config for the period's year
     const targetYear = periodYear(period);
-    const rules = settingsRules(await getSavingsSettings(targetYear));
+    const settings = await getSavingsSettings(targetYear);
+    if (!settings) {
+      throw ApiError.badRequest(
+        `No savings configuration exists for year ${targetYear}. Create a configuration for this year before generating dues.`,
+        'NO_SAVINGS_CONFIG_FOR_YEAR',
+      );
+    }
+    const rules = settingsRules(settings);
     const session = await mongoose.startSession();
     let created = [];
     try {
