@@ -185,15 +185,7 @@ export async function updateSavingsSettings(payload, actor, req) {
   );
 
   // Create new active config for the target year
-  const baseDefaults = {
-    monthlyPrincipalPaisa: 50000, // 500.00 BDT default
-    halfYearlyPrincipalPaisa: 300000, // 3000.00 BDT default
-    monthlyDueDay: 20,
-    lateFeePercent: 5,
-    savingsStartPeriod: null,
-    savingsStartConfiguredAt: null,
-  };
-
+  // NO HARDCODED DEFAULTS - require all fields to be provided in payload
   const updates = normalizeUpdates(payload);
 
   // Snapshot rule for savingsStartConfiguredAt (for new config creation)
