@@ -12,6 +12,7 @@ import { requireCustomHeader } from './middleware/csrf.js';
 import { globalLimiter } from './middleware/rateLimit.js';
 import { notFound, errorHandler } from './middleware/error.js';
 import { PUBLIC_UPLOAD_ROOT } from './middleware/upload.js';
+import { auditMiddleware } from './middlewares/audit.middleware.js';
 import ApiError from './utils/ApiError.js';
 
 const app = express();
@@ -114,6 +115,11 @@ app.use('/api/uploads', express.static(PUBLIC_UPLOAD_ROOT, {
     res.setHeader('X-Content-Type-Options', 'nosniff');
   },
 }));
+
+// Global audit logging middleware — captures successful mutating requests
+// Must be registered BEFORE routes to wrap the entire request/response cycle
+app.use('/api', auditMiddleware);
+
 app.use('/api', globalLimiter, requireCustomHeader, routes);
 app.use('/api', notFound);
 
