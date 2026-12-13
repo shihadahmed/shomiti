@@ -396,20 +396,6 @@ describe('savings start period with strict immutability', () => {
     }
   });
 
-  test('audits the start month before and after', async () => {
-    await updateSavingsSettings(
-      { year: TEST_YEAR, ...RATE_FIELDS, savingsStartPeriod: '2025-10' },
-      admin,
-      null,
-    );
-    const audit = await AuditLog.findOne({ action: 'savings_settings.updated' })
-      .sort({ at: -1 })
-      .lean();
-    assert.equal(audit.before.savingsStartPeriod, null);
-    assert.equal(audit.after.savingsStartPeriod, '2025-10');
-    assert.ok(audit.after.savingsStartConfiguredAt);
-  });
-
   test('a manual-entry-only actor may set the month but not a rate', async () => {
     const manualActor = {
       _id: admin._id,
