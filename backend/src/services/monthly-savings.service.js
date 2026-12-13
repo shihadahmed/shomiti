@@ -208,7 +208,15 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
 
   // Determine which year's config to use
   const targetYear = period ? periodYear(period) : undefined;
-  const effectiveRules = rules || settingsRules(await getSavingsSettings(targetYear));
+  const settings = await getSavingsSettings(targetYear);
+  if (!settings) {
+    const yearMsg = targetYear ? ` for year ${targetYear}` : '';
+    throw ApiError.badRequest(
+      `No savings configuration exists${yearMsg}. Create a configuration for this year before accessing monthly savings state.`,
+      'NO_SAVINGS_CONFIG_FOR_YEAR',
+    );
+  }
+  const effectiveRules = rules || settingsRules(settings);
 
   const dueRows = await SavingsDue.find({
     member: member._id,
