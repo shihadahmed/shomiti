@@ -955,13 +955,23 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
       const due = await syncMonthlyDue(memberId, payload.period, actor, req);
       dueId = due._id;
     } else {
+      // Use year-matched config for the period's year
+      const targetYear = periodYear(payload.period);
+      const settings = await getSavingsSettings(targetYear);
+      if (!settings) {
+        throw ApiError.badRequest(
+          `No savings configuration exists for year ${targetYear}. Create a configuration for this year before creating dues.`,
+          'NO_SAVINGS_CONFIG_FOR_YEAR',
+        );
+      }
+      const rules = settingsRules(settings);
       const due = await ensureSavingsDue(
         memberId,
         payload.savingsType,
         payload.period,
         actor,
         req,
-        { notify: false },
+        { notify: false, rules },
       );
       dueId = due._id;
     }
