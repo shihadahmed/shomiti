@@ -49,7 +49,6 @@ export default function SettingsPage() {
     halfYearlyPrincipal: '',
     monthlyDueDay: '20',
     lateFeePercent: '5',
-    savingsStartPeriod: '',
   };
 
   function toSavingsForm(settings) {
@@ -59,7 +58,6 @@ export default function SettingsPage() {
       halfYearlyPrincipal: String((settings.halfYearlyPrincipalPaisa || 0) / 100),
       monthlyDueDay: String(settings.monthlyDueDay ?? 20),
       lateFeePercent: String(settings.lateFeePercent ?? 5),
-      savingsStartPeriod: settings.savingsStartPeriod || '',
     };
   }
 
@@ -77,19 +75,9 @@ export default function SettingsPage() {
     { enabled: isAuthenticated && canManageSavings && activeTab === 'savings' }
   );
 
-  // Current period in Dhaka timezone (YYYY-MM)
-  const currentPeriod = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit' }).format(new Date()).replace('/', '-');
-
   const [savingsForm, setSavingsForm] = useState(emptySavingsForm);
   const [savingsSubmitting, setSavingsSubmitting] = useState(false);
   const [savingsFormError, setSavingsFormError] = useState('');
-
-  // Historical dues table state
-  const [historicalPage, setHistoricalPage] = useState(1);
-  const [historicalSearch, setHistoricalSearch] = useState('');
-  const [historicalPeriodFilter, setHistoricalPeriodFilter] = useState('');
-  const [historicalLoading, setHistoricalLoading] = useState(false);
-  const [historicalData, setHistoricalData] = useState(null);
 
   // Manual entry modal state (shared with savings page)
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
@@ -139,36 +127,6 @@ export default function SettingsPage() {
   const handleLogout = async () => {
     await logout();
   };
-
-  // Historical dues table handlers
-  const fetchHistoricalDues = async (pageNum = 1) => {
-    setHistoricalLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(pageNum),
-        limit: '20',
-      });
-      if (historicalSearch.trim()) params.set('search', historicalSearch.trim());
-      if (historicalPeriodFilter) params.set('period', historicalPeriodFilter);
-      if (savingsForm.savingsStartPeriod) params.set('startPeriod', savingsForm.savingsStartPeriod);
-
-      const response = await apiGet(`/savings/historical-dues?${params.toString()}`);
-      setHistoricalData(response.data);
-      setHistoricalPage(pageNum);
-    } catch (error) {
-      console.error('Failed to fetch historical dues:', error);
-      setHistoricalData({ items: [], meta: { total: 0, pages: 1 } });
-    } finally {
-      setHistoricalLoading(false);
-    }
-  };
-
-  // Fetch historical dues when savings tab is active and form changes
-  useEffect(() => {
-    if (activeTab === 'savings' && canManageSavings) {
-      fetchHistoricalDues(1);
-    }
-  }, [activeTab, canManageSavings, savingsForm.savingsStartPeriod, historicalSearch, historicalPeriodFilter]);
 
   const handleMemberSearch = async (query) => {
     if (!query.trim()) {
@@ -275,7 +233,6 @@ export default function SettingsPage() {
 
     if (success > 0) {
       reloadSavings({ quiet: true });
-      fetchHistoricalDues(historicalPage);
     }
 
     if (failures.length === 0) {
@@ -378,22 +335,6 @@ export default function SettingsPage() {
               reload={reloadSavings}
               canManage={canManageSavings}
               canConfigureRates={canConfigureRates}
-            />
-            <HistoricalDuesTable
-              data={historicalData}
-              loading={historicalLoading}
-              page={historicalPage}
-              setPage={setHistoricalPage}
-              search={historicalSearch}
-              setSearch={setHistoricalSearch}
-              periodFilter={historicalPeriodFilter}
-              setPeriodFilter={setHistoricalPeriodFilter}
-              onRecordEntry={handleRecordEntry}
-              tr={tr}
-              lang={lang}
-              startPeriod={savingsForm.savingsStartPeriod}
-              currentPeriod={currentPeriod}
-              monthlyPrincipalPaisa={savingsData?.settings?.monthlyPrincipalPaisa || savingsData?.monthlyPrincipalPaisa || 0}
             />
           </div>
         )}
@@ -706,37 +647,11 @@ function SavingsConfigSection({
   canManage,
   canConfigureRates,
 }) {
-  const { tr, lang } = useLang();
+  const { tr } = useLang();
 
   if (!canManage) return null;
 
-  const currentYear = Number(new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Dhaka', year: 'numeric',
-  }).format(new Date()));
-  const currentMonth = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Dhaka', month: '2-digit',
-  }).format(new Date());
-  const [formYear, formMonth] = String(form.savingsStartPeriod || '').split('-');
-  const startYear = formYear || String(currentYear);
-  const startMonth = formMonth || currentMonth;
-
-  const years = Array.from({ length: currentYear - 2000 + 1 }, (_, i) => String(2000 + i));
-
-  const monthFormatter = new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', { month: 'long' });
-  const MONTH_OPTIONS = Array.from({ length: 12 }, (_, index) => ({
-    value: String(index + 1).padStart(2, '0'),
-    label: monthFormatter.format(new Date(2024, index, 1)),
-  }));
-
   const update = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
-
-  const updateStartPeriod = (year, month) => {
-    setForm((prev) => ({ ...prev, savingsStartPeriod: `${year}-${month}` }));
-  };
-
-  const clearStartPeriod = () => {
-    setForm((prev) => ({ ...prev, savingsStartPeriod: '' }));
-  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -764,9 +679,7 @@ function SavingsConfigSection({
 
     setSubmitting(true);
     try {
-      const payload = {
-        savingsStartPeriod: form.savingsStartPeriod || null,
-      };
+      const payload = {};
       if (canConfigureRates) {
         payload.monthlyPrincipalPaisa = Math.round(monthly * 100);
         payload.halfYearlyPrincipalPaisa = Math.round(halfYearly * 100);
@@ -866,204 +779,12 @@ function SavingsConfigSection({
         )}
       </FormSection>
 
-      {canConfigureRates ? (
-        <div className="sm:col-span-2 rounded-xl border border-brand-200 bg-brand-50/40 p-4">
-          <h5 className="text-sm font-semibold text-brand-900 mb-3">{tr('savings.historicalStartMonthTitle') || 'Historical Savings Start Month'}</h5>
-          <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-            <Select
-              label={tr('savings.startPeriodYear')}
-              value={startYear}
-              onChange={(event) => updateStartPeriod(event.target.value, startMonth)}
-              disabled={!canManage}
-            >
-              {years.map((year) => (
-                <option key={year} value={year}>{year}</option>
-              ))}
-            </Select>
-            <Select
-              label={tr('savings.startPeriodMonth')}
-              value={startMonth}
-              onChange={(event) => updateStartPeriod(startYear, event.target.value)}
-              disabled={!canManage}
-            >
-              {MONTH_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </Select>
-            <Button type="button" variant="secondary" onClick={clearStartPeriod} disabled={!form.savingsStartPeriod}>
-              {tr('savings.startPeriodClear')}
-            </Button>
-          </div>
-          <p className="mt-2 text-xs text-brand-600">{tr('savings.startPeriodHint')}</p>
-        </div>
-      ) : (
-        <p className="mt-2 text-xs text-brand-600">{tr('savings.startPeriodReadOnly')}</p>
-      )}
-
       <FormActions>
         <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')}>
           {tr('common.save')}
         </Button>
       </FormActions>
     </form>
-  );
-}
-
-// Historical Dues Table Functions
-function formatMonthLabel(period) {
-  const [year, month] = period.split('-').map(Number);
-  const date = new Date(year, month - 1, 1);
-  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-}
-
-function formatMonthLabelBn(period) {
-  const [year, month] = period.split('-').map(Number);
-  const date = new Date(year, month - 1, 1);
-  return date.toLocaleDateString('bn-BD', { month: 'short', year: 'numeric' });
-}
-
-function HistoricalDuesTable({
-  data,
-  loading,
-  page,
-  setPage,
-  search,
-  setSearch,
-  periodFilter,
-  setPeriodFilter,
-  onRecordEntry,
-  tr,
-  lang,
-  startPeriod,
-  currentPeriod,
-  monthlyPrincipalPaisa,
-}) {
-  const items = data?.items || [];
-  const meta = data?.meta || { total: 0, pages: 1 };
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <EmptyState
-        icon="file"
-        title={tr('savings.noHistoricalDues') || 'No Historical Dues Found'}
-        description={tr('savings.noHistoricalDuesDesc') || 'All members are up to date with their savings payments from the configured start period.'}
-        className="p-12"
-      />
-    );
-  }
-
-  const monthFormatter = lang === 'bn' ? formatMonthLabelBn : formatMonthLabel;
-
-  return (
-    <div className="card overflow-hidden">
-      <div className="p-4 border-b border-brand-100 bg-brand-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h4 className="text-sm font-bold text-brand-900">{tr('savings.historicalDuesTitle') || 'Historical Member Dues (Backdated Months)'}</h4>
-          <p className="text-xs text-brand-500">{tr('savings.historicalDuesSubtitle') || 'Members with unpaid monthly savings from the configured start period'}</p>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Input
-            label={tr('common.search') || 'Search'}
-            type="text"
-            placeholder={tr('savings.memberSearchPlaceholder') || 'Search by name, code, phone...'}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-64"
-            size="sm"
-          />
-          <Select
-            label={tr('savings.filterPeriod') || 'Filter Period'}
-            value={periodFilter}
-            onChange={(e) => setPeriodFilter(e.target.value)}
-            options={[
-              { value: '', label: tr('common.all') || 'All Periods' },
-              ...Array.from({ length: 12 }, (_, i) => {
-                const month = String(i + 1).padStart(2, '0');
-                const year = currentPeriod.split('-')[0];
-                return { value: `${year}-${month}`, label: monthFormatter(`${year}-${month}`) };
-              }),
-            ]}
-            className="w-48"
-            size="sm"
-          />
-        </div>
-      </div>
-
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.member') || 'Member'}</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.unpaidMonths') || 'Unpaid Months'}</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.totalUnpaidCount') || 'Total Unpaid'}</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.totalPrincipalDue') || 'Total Principal Due'}</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.action') || 'Action'}</TableCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((item) => (
-              <TableRow key={item.member._id} className="tr-hover transition-colors">
-                <TableCell className="text-brand-800 font-medium text-xs">
-                  <div>
-                    <p className="font-medium text-brand-900">{item.member.fullNameBn || item.member.fullName}</p>
-                    <p className="text-xs text-brand-500 font-mono">
-                      {tr('members.code')}: {item.member.code} · {tr('members.phone')}: {item.member.phone}
-                    </p>
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1.5">
-                    {item.unpaidMonths.slice(0, 6).map((month) => (
-                      <Badge
-                        key={month.period}
-                        variant={month.status === 'overdue' ? 'danger' : 'warning'}
-                        className="text-[10px] px-2 py-0.5"
-                      >
-                        {monthFormatter(month.period)}
-                        {month.lateFeeWaived && <span className="ml-1">✓</span>}
-                      </Badge>
-                    ))}
-                    {item.unpaidMonths.length > 6 && (
-                      <Badge variant="neutral" className="text-[10px] px-2 py-0.5">
-                        +{item.unpaidMonths.length - 6} {tr('common.more') || 'more'}
-                      </Badge>
-                    )}
-                  </div>
-                </TableCell>
-                <TableCell className="text-brand-700 font-medium text-sm font-mono">
-                  {item.summary.unpaidCount}
-                </TableCell>
-                <TableCell className="text-brand-700 font-medium text-sm font-mono">
-                  {(item.summary.principalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </TableCell>
-                <TableCell>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => onRecordEntry(item)}
-                    className="w-full"
-                  >
-                    {tr('savings.recordEntry') || 'Record / Entry'}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div className="p-4 border-t border-brand-100 bg-white">
-        <Pagination meta={meta} onPage={setPage} />
-      </div>
-    </div>
   );
 }
 

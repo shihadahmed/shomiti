@@ -39,40 +39,24 @@ export default function HalfYearlyManualEntryPage() {
     setPaidAt(today);
   }, []);
 
-  // Generate available half-yearly periods from savings start period to current
+  // Generate available half-yearly periods from fixed start year to current
   useEffect(() => {
-    const generatePeriods = async () => {
-      try {
-        const res = await fetch('/api/savings/settings');
-        const data = await res.json();
-        let startYear = 2025; // default fallback
-        if (data.success && data.data.savingsStartPeriod) {
-          startYear = parseInt(data.data.savingsStartPeriod.split('-')[0], 10);
+    const generatePeriods = () => {
+      const startYear = 2025; // fixed default start year
+      const currentYear = new Date().getFullYear();
+      const currentMonth = new Date().getMonth() + 1;
+      const currentHalf = currentMonth <= 6 ? 'H1' : 'H2';
+      
+      const generated = [];
+      for (let y = startYear; y <= currentYear; y++) {
+        const halves = y === currentYear 
+          ? (currentHalf === 'H1' ? ['H1'] : ['H1', 'H2']) 
+          : ['H1', 'H2'];
+        for (const h of halves) {
+          generated.push(`${y}-${h}`);
         }
-        const currentYear = new Date().getFullYear();
-        const currentMonth = new Date().getMonth() + 1;
-        const currentHalf = currentMonth <= 6 ? 'H1' : 'H2';
-        
-        const generated = [];
-        for (let y = startYear; y <= currentYear; y++) {
-          const halves = y === currentYear 
-            ? (currentHalf === 'H1' ? ['H1'] : ['H1', 'H2']) 
-            : ['H1', 'H2'];
-          for (const h of halves) {
-            generated.push(`${y}-${h}`);
-          }
-        }
-        setPeriods(generated);
-      } catch (err) {
-        // Fallback to hardcoded
-        const currentYear = new Date().getFullYear();
-        const generated = [];
-        for (let y = 2025; y <= currentYear; y++) {
-          generated.push(`${y}-H1`);
-          generated.push(`${y}-H2`);
-        }
-        setPeriods(generated);
       }
+      setPeriods(generated);
     };
     generatePeriods();
   }, []);
