@@ -135,6 +135,18 @@ beforeEach(async () => {
     SavingsSettings.deleteMany({}),
     Notification.deleteMany({}),
   ]);
+  // Recreate savings settings for TEST_YEAR
+  await SavingsSettings.create({
+    year: TEST_YEAR,
+    status: 'active',
+    monthlyPrincipalPaisa: 1000000,
+    halfYearlyPrincipalPaisa: 5000000,
+    monthlyDueDay: 20,
+    lateFeePercent: 5,
+    savingsStartPeriod: '2026-10',
+    savingsStartConfiguredAt: new Date(),
+    updatedBy: admin._id,
+  });
 });
 
 const PAST_PERIOD = shiftPeriod(periodOf(new Date()), -2);
