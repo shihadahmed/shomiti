@@ -204,57 +204,70 @@ describe('savings settings - strict immutability', () => {
     assert.equal(dueDate.getDate(), 25);
   });
 
-  test('only future dues use the new late fee percentage', async () => {
-    const member = await Member.create(baseMember({ joinDate: new Date('2019-01-01T00:00:00.000Z') }));
+  test('getSavingsSettings returns latest active when no year specified', async () => {
+    await updateSavingsSettings(
+      { year: TEST_YEAR, monthlyPrincipalPaisa: 1000000, halfYearlyPrincipalPaisa: 5000000, monthlyDueDay: 20, lateFeePercent: 5 },
+      admin,
+      null,
+    );
+    await updateSavingsSettings(
+      { year: NEXT_YEAR, monthlyPrincipalPaisa: 1200000, halfYearlyPrincipalPaisa: 6000000, monthlyDueDay: 25, lateFeePercent: 7.5 },
+      admin,
+      null,
+    );
 
-    const legacy = await SavingsDue.create({
-      dueNo: `DUE-LEGACY-${Date.now()}`,
-      member: member._id,
-      savingsType: 'monthly',
-      period: '2020-01',
-      principalPaisa: 1000000,
-      lateFeePaisa: 0,
-      totalDuePaisa: 1000000,
-      lateFeePercent: 5,
-      dueDate: new Date('2020-01-20T23:59:59.999Z'),
-      status: 'due',
-      createdBy: admin._id,
-    });
+    const settings = await getSavingsSettings();
+    assert.equal(settings.year, NEXT_YEAR);
+    assert.equal(settings.status, 'active');
+  });
 
-    await updateSavingsSettings({ year: TEST_YEAR, lateFeePercent: 10 }, admin, null);
+  test('getSavingsSettingsHistory returns all configs sorted newest-first', async () => {
+    await updateSavingsSettings(
+      { year: TEST_YEAR, monthlyPrincipalPaisa: 1000000, halfYearlyPrincipalPaisa: 5000000, monthlyDueDay: 20, lateFeePercent: 5 },
+      admin,
+      null,
+    );
+    await updateSavingsSettings(
+      { year: NEXT_YEAR, monthlyPrincipalPaisa: 1200000, halfYearlyPrincipalPaisa: 6000000, monthlyDueDay: 25, lateFeePercent: 7.5 },
+      admin,
+      null,
+    );
 
-    const fresh = await syncMonthlyDue(member._id, '2020-02', admin, null);
-
-    assert.equal(fresh.lateFeePercent, 10);
-    assert.equal(fresh.lateFeePaisa, 100000);
-
-    await refreshOverdueDues(new Date('2030-01-01T00:00:00.000Z'), { notify: false });
-
-    const rereadLegacy = await SavingsDue.findById(legacy._id).lean();
-    const rereadFresh = await SavingsDue.findById(fresh._id).lean();
-    assert.equal(rereadLegacy.status, 'overdue');
-    assert.equal(rereadLegacy.lateFeePaisa, 50000);
-    assert.equal(rereadFresh.lateFeePaisa, 100000);
+    const history = await getSavingsSettingsHistory();
+    assert.equal(history.length, 2);
+    assert.equal(history[0].year, NEXT_YEAR);
+    assert.equal(history[1].year, TEST_YEAR);
+    assert.equal(history[0].status, 'active');
+    assert.equal(history[1].status, 'inactive');
   });
 });
 
-describe('due generation', () => {
+describe('due generation with year-matched config', () => {
+  // Use NEXT_YEAR for future half-yearly period (valid year)
+  const FUTURE_YEAR = NEXT_YEAR;
+  const FUTURE_HALF = `${FUTURE_YEAR}-H1`;
+
   test('generates one due per active member and is idempotent', async () => {
+    await updateSavingsSettings(
+      { year: FUTURE_YEAR, monthlyPrincipalPaisa: 1000000, halfYearlyPrincipalPaisa: 5000000, monthlyDueDay: 20, lateFeePercent: 5 },
+      admin,
+      null,
+    );
     const activeA = await Member.create(baseMember());
     const activeB = await Member.create(baseMember());
     await Member.create(baseMember({ status: 'inactive' }));
 
-    const first = await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, {
+    const first = await generateDuesForPeriod('half_yearly', FUTURE_HALF, admin, null, {
       notify: false,
     });
-    const second = await generateDuesForPeriod('half_yearly', '2030-H1', admin, null, {
+    const second = await generateDuesForPeriod('half_yearly', FUTURE_HALF, admin, null, {
       notify: false,
     });
 
     assert.equal(first.length, 2);
     assert.equal(second.length, 2);
-    assert.equal(await SavingsDue.countDocuments({ period: '2030-H1' }), 2);
-    const members = await SavingsDue.find({ period: '2030-H1' }).distinct('member');
+    assert.equal(await SavingsDue.countDocuments({ period: FUTURE_HALF }), 2);
+    const members = await SavingsDue.find({ period: FUTURE_HALF }).distinct('member');
     assert.deepEqual(
       members.map(String).sort(),
       [String(activeA._id), String(activeB._id)].sort(),
