@@ -43,6 +43,15 @@ function normalise(error) {
   }
 
   if (error?.code === 11000) {
+    // If this is our specific CONFIG_YEAR_EXISTS error from savings-settings.service,
+    // let it pass through with its own message (it's an ApiError with isOperational=true)
+    if (error?.isOperational && error?.code === 'CONFIG_YEAR_EXISTS') {
+      return {
+        status: 409,
+        code: error.code,
+        message: error.message,
+      };
+    }
     const fields = Object.keys(error.keyValue || error.keyPattern || {});
     const details = fields.map((field) => ({
       field,
