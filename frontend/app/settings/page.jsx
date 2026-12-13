@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost, apiPatch, apiGet } from '@/lib/useApi';
+import { useApi, apiPost, apiGet } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import {
   Icon,
@@ -29,6 +29,7 @@ import {
 import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
 import { ManualEntryModal } from '@/components/savings/ManualEntryModal';
+import { SavingsConfigSection } from '@/components/savings/SavingsConfigSection';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -77,7 +78,7 @@ export default function SettingsPage() {
   const [savingsForm, setSavingsForm] = useState(emptySavingsForm);
   const [savingsSubmitting, setSavingsSubmitting] = useState(false);
   const [savingsFormError, setSavingsFormError] = useState('');
-  const [configStatus, setConfigStatus] = useState('active'); // 'active' | 'inactive'
+  const [configStatus, setConfigStatus] = useState('active');
   const [configHistory, setConfigHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -201,7 +202,6 @@ export default function SettingsPage() {
   };
 
   const handleRecordEntry = (item) => {
-    // Pre-fill the modal with member and their unpaid periods
     const periods = item.unpaidMonths.map((m) => m.period);
     setPrefilledMember(item.member);
     setMonthlySelection(periods);
@@ -402,15 +402,12 @@ export default function SettingsPage() {
   );
 }
 
-// ... (keep GeneralSettingsView, ChangePasswordModal, AuditLogView as they are)
-
 function GeneralSettingsView({ onOpenPasswordModal, onLogout, currentLang, onSelectLang }) {
   const { tr } = useLang();
   const user = useAuthStore((state) => state.user);
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      {/* বাম পাশের প্রোফাইল সামারি কার্ড */}
       <div className="lg:col-span-1">
         <div className="card p-6 text-center space-y-4">
           <div className="relative mx-auto flex h-24 w-24 items-center justify-center rounded-2xl bg-brand-700 text-white shadow-md text-3xl font-bold ring-4 ring-brand-100">
@@ -434,9 +431,7 @@ function GeneralSettingsView({ onOpenPasswordModal, onLogout, currentLang, onSel
         </div>
       </div>
 
-      {/* ডান পাশের ইনফরমেশন, সিকিউরিটি ও প্রেফারেন্স */}
       <div className="lg:col-span-2 space-y-6">
-        {/* একাউন্ট তথ্য */}
         <div className="card p-6">
           <div className="flex items-center justify-between pb-4 border-b border-brand-100">
             <h4 className="text-base font-semibold text-brand-900 flex items-center gap-2">
@@ -465,7 +460,6 @@ function GeneralSettingsView({ onOpenPasswordModal, onLogout, currentLang, onSel
           </div>
         </div>
 
-        {/* প্রিফারেন্স (ভাষা টগল) */}
         <div className="card p-6">
           <div className="flex items-center justify-between pb-4 border-b border-brand-100">
             <h4 className="text-base font-semibold text-brand-900 flex items-center gap-2">
@@ -506,7 +500,6 @@ function GeneralSettingsView({ onOpenPasswordModal, onLogout, currentLang, onSel
           </div>
         </div>
 
-        {/* নিরাপত্তা ও লগআউট */}
         <div className="card p-6">
           <div className="flex items-center justify-between pb-4 border-b border-brand-100">
             <h4 className="text-base font-semibold text-brand-900 flex items-center gap-2">
@@ -658,368 +651,6 @@ function ChangePasswordModal({ onClose }) {
             </Button>
           </div>
         </form>
-      </div>
-    </div>
-  );
-}
-
-function SavingsConfigSection({
-  form,
-  setForm,
-  submitting,
-  setSubmitting,
-  formError,
-  setFormError,
-  loading,
-  error,
-  reload,
-  canManage,
-  canConfigureRates,
-  selectedYear,
-  setSelectedYear,
-  configStatus,
-  configHistory,
-  historyLoading,
-  fetchConfigHistory,
-}) {
-  const { tr } = useLang();
-
-  if (!canManage) return null;
-
-  const currentYear = new Date().getFullYear();
-  const isCurrentYear = Number(selectedYear) === currentYear;
-  const isFutureYear = Number(selectedYear) > currentYear;
-  const isPastYear = Number(selectedYear) < currentYear;
-  const isViewingInactive = configStatus === 'inactive';
-
-  const update = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
-
-  const handleYearChange = async (event) => {
-    const year = event.target.value;
-    setForm((prev) => ({ ...prev, year }));
-    setSelectedYear(year);
-    // The useApi hook will automatically refetch with the new year
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    setFormError('');
-
-    const monthly = Number(form.monthlyPrincipal);
-    const halfYearly = Number(form.halfYearlyPrincipal);
-    const dueDay = Number(form.monthlyDueDay);
-    const lateFee = Number(form.lateFeePercent);
-
-    if (canConfigureRates) {
-      if (!Number.isFinite(monthly) || monthly <= 0 || !Number.isFinite(halfYearly) || halfYearly <= 0) {
-        setFormError(tr('error.validation'));
-        return;
-      }
-      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) {
-        setFormError(tr('savings.dueDayHint'));
-        return;
-      }
-      if (!Number.isFinite(lateFee) || lateFee < 0 || lateFee > 100) {
-        setFormError(tr('error.validation'));
-        return;
-      }
-    }
-
-    // Validate year
-    const year = Number(form.year);
-    if (!year || !Number.isInteger(year) || year < 2020 || year > currentYear + 1) {
-      setFormError(tr('savings.configYearHint') || 'Valid year is required (2020 - ' + (currentYear + 1) + ')');
-      return;
-    }
-
-    // Prevent editing inactive (past) configurations
-    if (isViewingInactive && !isFutureYear) {
-      setFormError(tr('savings.configCannotEditPast'));
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const payload = {
-        year,
-      };
-      if (canConfigureRates) {
-        payload.monthlyPrincipalPaisa = Math.round(monthly * 100);
-        payload.halfYearlyPrincipalPaisa = Math.round(halfYearly * 100);
-        payload.monthlyDueDay = dueDay;
-        payload.lateFeePercent = lateFee;
-      }
-      await apiPatch('/savings/settings', payload);
-      toast.success(tr('savings.configSaved'));
-      reload({ quiet: true });
-      fetchConfigHistory();
-    } catch (submitError) {
-      setFormError(submitError?.response?.data?.message || submitError?.message || tr('error.generic'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <Alert variant="danger" title={tr('common.error')}>
-        <div className="flex flex-wrap items-center gap-3">
-          <span>{error}</span>
-          <Button type="button" variant="secondary" onClick={() => reload()}>
-            {tr('common.retry')}
-          </Button>
-        </div>
-      </Alert>
-    );
-  }
-
-  const years = Array.from({ length: currentYear - 2020 + 2 }, (_, i) => String(2020 + i));
-
-  return (
-    <div className="space-y-6">
-      {/* Configuration Form */}
-      <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
-        <FormSection title={tr('savings.configTitle')} description={tr('savings.configHint')}>
-          {/* Year Selector & Status Badge */}
-          <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <label className="text-sm font-medium text-brand-700 whitespace-nowrap">{tr('savings.configYearLabel')}</label>
-              <Select
-                value={selectedYear}
-                onChange={handleYearChange}
-                options={years.map(y => ({ value: y, label: y }))}
-                className="w-36"
-                disabled={submitting}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge variant={configStatus === 'active' ? 'success' : 'neutral'} className="text-sm">
-                {configStatus === 'active' ? tr('savings.active') : tr('savings.inactive')}
-              </Badge>
-              {isViewingInactive && !isFutureYear && (
-                <span className="text-xs text-brand-500">{tr('savings.configCannotEditPast')}</span>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Input
-              label={tr('savings.monthlyPrincipal')}
-              type="number"
-              min="0"
-              step="0.01"
-              inputMode="decimal"
-              value={form.monthlyPrincipal}
-              onChange={update('monthlyPrincipal')}
-              hint={tr('savings.principalHint')}
-              disabled={!canConfigureRates || isViewingInactive}
-              required={canConfigureRates}
-            />
-            <Input
-              label={tr('savings.halfYearlyPrincipal')}
-              type="number"
-              min="0"
-              step="0.01"
-              inputMode="decimal"
-              value={form.halfYearlyPrincipal}
-              onChange={update('halfYearlyPrincipal')}
-              hint={tr('savings.principalHint')}
-              disabled={!canConfigureRates || isViewingInactive}
-              required={canConfigureRates}
-            />
-            <Input
-              label={tr('savings.monthlyDueDay')}
-              type="number"
-              min="1"
-              max="28"
-              step="1"
-              inputMode="numeric"
-              value={form.monthlyDueDay}
-              onChange={update('monthlyDueDay')}
-              hint={tr('savings.dueDayHint')}
-              disabled={!canConfigureRates || isViewingInactive}
-              required={canConfigureRates}
-            />
-            <Input
-              label={tr('savings.lateFeePercent')}
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              inputMode="decimal"
-              value={form.lateFeePercent}
-              onChange={update('lateFeePercent')}
-              hint={tr('savings.lateFeeHint')}
-              disabled={!canConfigureRates || isViewingInactive}
-              required={canConfigureRates}
-            />
-          </div>
-          {formError && (
-            <p className="mt-4 text-sm font-medium text-red-600" role="alert">
-              {formError}
-            </p>
-          )}
-        </FormSection>
-
-        <FormActions>
-          <Button type="submit" loading={submitting} loadingLabel={tr('common.saving')} disabled={isViewingInactive && !isFutureYear}>
-            {tr('common.save')}
-          </Button>
-        </FormActions>
-      </form>
-
-      {/* Configuration History Table */}
-      <div className="card">
-        <div className="p-4 border-b border-brand-100 bg-brand-50/40">
-          <h4 className="text-sm font-bold text-brand-900">{tr('savings.configHistoryTitle')}</h4>
-          <p className="text-xs text-brand-500 mt-1">{tr('savings.configHistorySubtitle')}</p>
-        </div>
-
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configYear')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configMonthlyPrincipal')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configHalfYearlyPrincipal')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configDueDay')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configLateFee')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configStatus')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configEffectiveDate')}</TableCell>
-                <TableCell className="text-xs font-bold uppercase text-brand-500">{tr('savings.configDeactivatedAt')}</TableCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {historyLoading ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center py-8">
-                    <LoadingSpinner size="sm" />
-                    <span className="ml-2 text-xs text-brand-500">{tr('common.loading')}</span>
-                  </TableCell>
-                </TableRow>
-              ) : configHistory.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center py-8 text-xs text-brand-500">
-                    {tr('common.noData') || 'No configuration history found'}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                configHistory.map((config) => (
-                  <TableRow key={config._id} className="tr-hover transition-colors">
-                    <TableCell className="font-mono text-brand-900 font-medium">{config.year}</TableCell>
-                    <TableCell className="font-mono text-brand-700">{(config.monthlyPrincipalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                    <TableCell className="font-mono text-brand-700">{(config.halfYearlyPrincipalPaisa / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
-                    <TableCell className="font-mono text-brand-700">{config.monthlyDueDay}</TableCell>
-                    <TableCell className="font-mono text-brand-700">{config.lateFeePercent}%</TableCell>
-                    <TableCell>
-                      <Badge variant={config.status === 'active' ? 'success' : 'neutral'} className="text-xs">
-                        {config.status === 'active' ? tr('savings.active') : tr('savings.inactive')}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-brand-600 font-mono">
-                      {config.createdAt ? formatDate(config.createdAt) : '-'}
-                    </TableCell>
-                    <TableCell className="text-xs text-brand-600 font-mono">
-                      {config.deactivatedAt ? formatDate(config.deactivatedAt) : (config.status === 'active' ? '—' : '-')}
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function AuditLogView({ logs, meta, loading, error, page, setPage }) {
-  const { tr } = useLang();
-
-  if (loading) {
-    return (
-      <div className="card p-12 text-center">
-        <LoadingSpinner size="md" />
-        <p className="mt-3 text-xs text-brand-500 font-medium tracking-wide">Loading audit trail...</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return <EmptyState icon="alert" title={tr('common.error') || 'Error'} description={error} className="p-8" />;
-  }
-
-  if (logs.length === 0) {
-    return (
-      <EmptyState
-        icon="file"
-        title={tr('settings.noAuditLogs') || 'No Audit Logs Recorded'}
-        description={tr('common.noData') || 'System changes will automatically log here.'}
-        className="p-12"
-      />
-    );
-  }
-
-  return (
-    <div className="card overflow-hidden">
-      <div className="p-4 border-b border-brand-100 bg-brand-50/40 flex items-center justify-between">
-        <div>
-          <h4 className="text-sm font-bold text-brand-900">Activity Log</h4>
-          <p className="text-xs text-brand-500">Security history and administrative changes</p>
-        </div>
-        <span className="text-xs font-semibold px-2.5 py-1 bg-brand-100 text-brand-800 rounded-full font-mono">
-          Total: {meta.total || logs.length}
-        </span>
-      </div>
-
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">Action</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">Entity</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">Actor</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">Timestamp</TableCell>
-              <TableCell className="text-xs font-bold uppercase text-brand-500">IP Address</TableCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {logs.map((log) => (
-              <TableRow key={log._id} className="tr-hover transition-colors">
-                <TableCell>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-100 text-brand-800">
-                    {log.action}
-                  </span>
-                </TableCell>
-                <TableCell className="text-brand-700 text-xs">
-                  <span className="font-semibold">{log.entityType}</span>{' '}
-                  {log.entityId && (
-                    <span className="text-brand-400 font-mono text-[11px]">#{String(log.entityId).slice(0, 8)}</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-brand-800 font-medium text-xs">{log.actor?.name || '-'}</TableCell>
-                <TableCell className="text-brand-600 font-mono text-xs whitespace-nowrap">
-                  {formatDate(log.at, { time: true })}
-                </TableCell>
-                <TableCell className="text-brand-400 font-mono text-[11px] whitespace-nowrap">
-                  {log.ip || '-'}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      <div className="p-4 border-t border-brand-100 bg-white">
-        <Pagination meta={meta} onPage={setPage} />
       </div>
     </div>
   );
