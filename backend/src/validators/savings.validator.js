@@ -232,3 +232,11 @@ export const historicalDuesRules = [
   query('period').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
   query('startPeriod').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
 ];
+
+// Member Savings Account validators (re-exported from dedicated validator file)
+export {
+  accountIdParam,
+  applyAccountRules,
+  approveAccountRules,
+  rejectAccountRules,
+} from './member-savings-account.validator.js';

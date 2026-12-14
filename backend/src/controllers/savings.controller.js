@@ -88,7 +88,7 @@ export const createManualEntry = asyncHandler(async (req, res) => {
     req.body,
     req.user,
     req,
-    { idempotencyKey },
+    { idempotencyKey, accountId: req.body.accountId },
   );
 
   res.status(result.duplicate ? 200 : 201).json({
@@ -106,7 +106,7 @@ export const createManualHalfYearlyEntry = asyncHandler(async (req, res) => {
     req.body,
     req.user,
     req,
-    { idempotencyKey },
+    { idempotencyKey, accountId: req.body.accountId },
   );
 
   res.status(201).json({
