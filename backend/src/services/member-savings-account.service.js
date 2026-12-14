@@ -1,0 +1,391 @@
+import mongoose from 'mongoose';
+import Member from '../models/Member.js';
+import MemberSavingsAccount from '../models/MemberSavingsAccount.js';
+import SavingsSettings from '../models/SavingsSettings.js';
+import ApiError from '../utils/ApiError.js';
+import { periodOf, listMonthlyPeriods } from './monthly-savings.service.js';
+import { writeAudit } from '../utils/audit.js';
+import { SAVINGS_TYPES, MEMBER_SAVINGS_ACCOUNT_STATUS } from '../config/constants.js';
+
+function assertObjectId(id, label) {
+  if (!mongoose.isValidObjectId(id)) {
+    throw ApiError.badRequest(`Invalid ${label} id.`, 'INVALID_IDENTIFIER');
+  }
+}
+
+/**
+ * Get the default start period for a member's first savings account.
+ * Uses the member's join date, or the global savings start period from settings if configured.
+ */
+export async function getDefaultStartPeriod(member) {
+  const joinPeriod = periodOf(member.joinDate || member.createdAt || new Date());
+
+  // Check if there's a global savings start period configured
+  const settings = await SavingsSettings.findOne({ status: 'active' }).sort({ year: -1 }).lean();
+  if (settings?.savingsStartPeriod) {
+    const globalStartPeriod = settings.savingsStartPeriod;
+    // If member joined before global start period, use join period
+    // If member joined after, use global start period
+    if (joinPeriod < globalStartPeriod) {
+      return joinPeriod;
+    }
+    return globalStartPeriod;
+  }
+
+  return joinPeriod;
+}
+
+/**
+ * Get the active SavingsSettings configuration for display purposes.
+ */
+export async function getActiveSavingsSettings() {
+  return SavingsSettings.findOne({ status: 'active' }).sort({ year: -1 }).lean();
+}
+
+/**
+ * Ensure a default savings account (accountNumber=1) exists for the member.
+ * Creates it if it doesn't exist.
+ */
+export async function ensureDefaultAccount(memberId, actor, req) {
+  assertObjectId(memberId, 'member');
+
+  const member = await Member.findById(memberId);
+  if (!member) {
+    throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+  }
+
+  // Check if member already has any savings account
+  const existingAccount = await MemberSavingsAccount.findOne({ member: memberId });
+  if (existingAccount) {
+    // Return the first account (should be accountNumber=1)
+    return MemberSavingsAccount.findOne({ member: memberId }).sort({ accountNumber: 1 });
+  }
+
+  const startPeriod = await getDefaultStartPeriod(member);
+
+  const account = await MemberSavingsAccount.create({
+    member: memberId,
+    accountNumber: 1,
+    startPeriod,
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+    note: 'Default savings account created automatically',
+    createdBy: actor?._id,
+  });
+
+  await writeAudit({
+    actor: actor._id,
+    action: 'member_savings_account.default_created',
+    entityType: 'MemberSavingsAccount',
+    entityId: account._id,
+    after: {
+      accountNumber: account.accountNumber,
+      member: String(account.member),
+      startPeriod: account.startPeriod,
+      status: account.status,
+    },
+    req,
+  });
+
+  return account;
+}
+
+/**
+ * Get all savings accounts for a member, ensuring default account exists.
+ */
+export async function getMemberAccounts(memberId, actor, req) {
+  assertObjectId(memberId, 'member');
+
+  // Ensure default account exists
+  await ensureDefaultAccount(memberId, actor, req);
+
+  return MemberSavingsAccount.find({ member: memberId }).sort({ accountNumber: 1 }).lean();
+}
+
+/**
+ * Get only approved (active) savings accounts for a member.
+ */
+export async function getActiveAccounts(memberId) {
+  assertObjectId(memberId, 'member');
+  return MemberSavingsAccount.find({
+    member: memberId,
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+  }).sort({ accountNumber: 1 }).lean();
+}
+
+/**
+ * Get a single savings account by ID.
+ */
+export async function getAccountById(accountId) {
+  assertObjectId(accountId, 'account');
+  return MemberSavingsAccount.findById(accountId).lean();
+}
+
+/**
+ * Member applies for an additional savings account.
+ * Prevents submitting if a pending application already exists.
+ */
+export async function applyForAdditionalAccount(memberId, { startPeriod, note }, actor, req) {
+  assertObjectId(memberId, 'member');
+
+  // Validate startPeriod format (YYYY-MM)
+  if (!startPeriod || !/^\d{4}-\d{2}$/.test(startPeriod)) {
+    throw ApiError.badRequest('Start period must be in YYYY-MM format.', 'INVALID_PERIOD');
+  }
+
+  // Check if period is not in the future
+  const currentPeriod = periodOf(new Date());
+  if (startPeriod > currentPeriod) {
+    throw ApiError.badRequest('Start period cannot be in the future.', 'FUTURE_PERIOD_NOT_ALLOWED');
+  }
+
+  // Check if member already has a pending application
+  const pendingApp = await MemberSavingsAccount.findOne({
+    member: memberId,
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING,
+  });
+  if (pendingApp) {
+    throw ApiError.conflict('You already have a pending application. Please wait for it to be reviewed.', 'PENDING_APPLICATION_EXISTS');
+  }
+
+  // Determine the next account number
+  const lastAccount = await MemberSavingsAccount.findOne({ member: memberId }).sort({ accountNumber: -1 });
+  const accountNumber = lastAccount ? lastAccount.accountNumber + 1 : 1;
+
+  const account = await MemberSavingsAccount.create({
+    member: memberId,
+    accountNumber,
+    startPeriod,
+    note: note || '',
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING,
+    createdBy: actor._id,
+  });
+
+  await writeAudit({
+    actor: actor._id,
+    action: 'member_savings_account.applied',
+    entityType: 'MemberSavingsAccount',
+    entityId: account._id,
+    after: {
+      accountNumber: account.accountNumber,
+      member: String(account.member),
+      startPeriod: account.startPeriod,
+      note: account.note,
+      status: account.status,
+    },
+    req,
+  });
+
+  return account;
+}
+
+/**
+ * Admin approves a pending savings account application.
+ */
+export async function approveAccount(accountId, actor, req) {
+  assertObjectId(accountId, 'account');
+
+  const account = await MemberSavingsAccount.findById(accountId);
+  if (!account) {
+    throw ApiError.notFound('Savings account application not found.', 'ACCOUNT_NOT_FOUND');
+  }
+
+  if (account.status !== MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING) {
+    throw ApiError.conflict('This application has already been processed.', 'ALREADY_PROCESSED');
+  }
+
+  const before = { ...account.toObject() };
+
+  account.status = MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED;
+  account.reviewedBy = actor._id;
+  account.reviewedAt = new Date();
+  await account.save();
+
+  await writeAudit({
+    actor: actor._id,
+    action: 'member_savings_account.approved',
+    entityType: 'MemberSavingsAccount',
+    entityId: account._id,
+    before: { status: before.status },
+    after: { status: account.status, reviewedBy: String(account.reviewedBy), reviewedAt: account.reviewedAt },
+    req,
+  });
+
+  return account;
+}
+
+/**
+ * Admin rejects a pending savings account application.
+ */
+export async function rejectAccount(accountId, { rejectionReason }, actor, req) {
+  assertObjectId(accountId, 'account');
+
+  if (!rejectionReason || !rejectionReason.trim()) {
+    throw ApiError.badRequest('Rejection reason is required.', 'REJECTION_REASON_REQUIRED');
+  }
+
+  const account = await MemberSavingsAccount.findById(accountId);
+  if (!account) {
+    throw ApiError.notFound('Savings account application not found.', 'ACCOUNT_NOT_FOUND');
+  }
+
+  if (account.status !== MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING) {
+    throw ApiError.conflict('This application has already been processed.', 'ALREADY_PROCESSED');
+  }
+
+  const before = { ...account.toObject() };
+
+  account.status = MEMBER_SAVINGS_ACCOUNT_STATUS.REJECTED;
+  account.reviewedBy = actor._id;
+  account.reviewedAt = new Date();
+  account.rejectionReason = rejectionReason.trim();
+  await account.save();
+
+  await writeAudit({
+    actor: actor._id,
+    action: 'member_savings_account.rejected',
+    entityType: 'MemberSavingsAccount',
+    entityId: account._id,
+    before: { status: before.status },
+    after: {
+      status: account.status,
+      reviewedBy: String(account.reviewedBy),
+      reviewedAt: account.reviewedAt,
+      rejectionReason: account.rejectionReason,
+    },
+    req,
+  });
+
+  return account;
+}
+
+/**
+ * Get paginated list of pending applications for admin review.
+ */
+export async function getPendingApplications({ page = 1, limit = 20, search = '' } = {}) {
+  const skip = (page - 1) * limit;
+
+  const matchStage = { status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING };
+
+  // If search provided, we need to join with Member collection
+  let pipeline = [
+    { $match: matchStage },
+    {
+      $lookup: {
+        from: 'members',
+        localField: 'member',
+        foreignField: '_id',
+        as: 'memberDoc',
+      },
+    },
+    { $unwind: '$memberDoc' },
+  ];
+
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pipeline.push({
+      $match: {
+        $or: [
+          { 'memberDoc.fullName': { $regex: escaped, $options: 'i' } },
+          { 'memberDoc.fullNameBn': { $regex: escaped, $options: 'i' } },
+          { 'memberDoc.code': { $regex: escaped, $options: 'i' } },
+          { 'memberDoc.phone': { $regex: escaped, $options: 'i' } },
+        ],
+      },
+    });
+  }
+
+  pipeline.push(
+    { $sort: { createdAt: -1 } },
+    { $skip: skip },
+    { $limit: limit },
+    {
+      $project: {
+        _id: 1,
+        accountNumber: 1,
+        startPeriod: 1,
+        note: 1,
+        status: 1,
+        createdAt: 1,
+        member: {
+          _id: '$memberDoc._id',
+          code: '$memberDoc.code',
+          fullName: '$memberDoc.fullName',
+          fullNameBn: '$memberDoc.fullNameBn',
+          phone: '$memberDoc.phone',
+        },
+      },
+    },
+  );
+
+  const [items, total] = await Promise.all([
+    MemberSavingsAccount.aggregate(pipeline),
+    MemberSavingsAccount.countDocuments(matchStage),
+  ]);
+
+  return {
+    items,
+    meta: {
+      page: Number(page),
+      limit: Number(limit),
+      total,
+      pages: Math.ceil(total / limit),
+    },
+  };
+}
+
+/**
+ * Get a single application by ID with member details.
+ */
+export async function getApplicationById(accountId) {
+  assertObjectId(accountId, 'account');
+
+  const result = await MemberSavingsAccount.aggregate([
+    { $match: { _id: new mongoose.Types.ObjectId(accountId) } },
+    {
+      $lookup: {
+        from: 'members',
+        localField: 'member',
+        foreignField: '_id',
+        as: 'memberDoc',
+      },
+    },
+    { $unwind: '$memberDoc' },
+    {
+      $project: {
+        _id: 1,
+        accountNumber: 1,
+        startPeriod: 1,
+        note: 1,
+        status: 1,
+        rejectionReason: 1,
+        reviewedBy: 1,
+        reviewedAt: 1,
+        createdAt: 1,
+        createdBy: 1,
+        member: {
+          _id: '$memberDoc._id',
+          code: '$memberDoc.code',
+          fullName: '$memberDoc.fullName',
+          fullNameBn: '$memberDoc.fullNameBn',
+          phone: '$memberDoc.phone',
+        },
+      },
+    },
+  ]);
+
+  return result[0] || null;
+}
+
+export default {
+  getDefaultStartPeriod,
+  getActiveSavingsSettings,
+  ensureDefaultAccount,
+  getMemberAccounts,
+  getActiveAccounts,
+  getAccountById,
+  applyForAdditionalAccount,
+  approveAccount,
+  rejectAccount,
+  getPendingApplications,
+  getApplicationById,
+};
