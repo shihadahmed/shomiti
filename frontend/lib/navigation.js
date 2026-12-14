@@ -39,23 +39,23 @@ const NAV_SECTIONS = [
       {
         href: '/savings',
         label: 'nav.savings',
-        defaultTitle: 'Savings & Schemes',
+        defaultTitle: 'Savings',
         icon: 'wallet',
         roles: ['super_admin', 'treasurer', 'general_secretary'],
         anyPermission: ['savings.view', 'savings.manual_entry_all', 'savings.configure'],
+      },
+      {
+        href: '/savings/account-requests',
+        label: 'savings.accountRequests.title',
+        defaultTitle: 'Savings Account Requests',
+        icon: 'target',
+        roles: ['super_admin', 'treasurer', 'general_secretary'],
       },
       {
         href: '/savings/my',
         label: 'savings.myTitle',
         defaultTitle: 'My Savings',
         icon: 'wallet',
-        roles: ['member'],
-      },
-      {
-        href: '/savings/my/schemes',
-        label: 'savings.mySchemes',
-        defaultTitle: 'My Schemes',
-        icon: 'target',
         roles: ['member'],
       },
       {
