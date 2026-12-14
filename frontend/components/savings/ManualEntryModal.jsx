@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLang } from '@/lib/useLang';
-import { apiGet } from '@/lib/useApi';
+import { useApi, apiGet } from '@/lib/useApi';
 import { Modal, Input, Select, Button, Icon } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
 
@@ -39,6 +39,7 @@ export function ManualEntryModal({
   error,
   prefilledPeriods = [],
   prefilledMember = null,
+  savingsAccounts = [],
 }) {
   const { tr } = useLang();
   const [yearlyPolicies, setYearlyPolicies] = useState([]);
@@ -46,6 +47,18 @@ export function ManualEntryModal({
 
   const currentYear = new Date().getFullYear();
   const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+
+  // Fetch member's active savings accounts when member is selected
+  const { data: accountsData, loading: accountsLoading } = useApi(
+    `/savings/my/accounts`,
+    undefined,
+    { enabled: open && !!form.memberId }
+  );
+
+  // Use passed accounts or fetched accounts
+  const activeAccounts = savingsAccounts.length > 0 
+    ? savingsAccounts 
+    : (accountsData?.activeAccounts || []);
 
   // Load configured yearly savings rules from database when modal opens
   useEffect(() => {
@@ -263,6 +276,23 @@ export function ManualEntryModal({
             </div>
           )}
         </FormSection>
+
+        {/* Savings Account Selector (if member has multiple accounts) */}
+        {activeAccounts.length > 1 && (
+          <FormSection title={tr('savings.accounts.title') || 'Savings Account'}>
+            <Select
+              label={tr('savings.accounts.accountNumber') || 'Account #'}
+              value={form.accountId || ''}
+              onChange={(e) => onChange('accountId', e.target.value)}
+              options={activeAccounts.map(acc => ({
+                value: acc._id,
+                label: `#${acc.accountNumber} - ${tr('savings.accounts.startPeriod')}: ${acc.startPeriod}`,
+              }))}
+              placeholder={tr('savings.accounts.startPeriodPlaceholder') || 'Select account'}
+              required
+            />
+          </FormSection>
+        )}
 
         {/* Step 2: Savings Type & Period */}
         <FormSection title={tr('savings.entryDetails')}>
