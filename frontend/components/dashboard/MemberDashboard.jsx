@@ -59,8 +59,13 @@ export default function MemberDashboard() {
   const accounts = dashboardData?.accounts || [];
   const dues = dashboardData?.dues || { items: [], summary: {} };
   const transactions = dashboardData?.transactions || { items: [], summary: {} };
-  const monthly = dashboardData?.monthlySavings;
-  const monthlySummary = monthly?.summary;
+  const monthlySavings = dashboardData?.monthlySavings || [];
+  const monthlySummary = dashboardData?.monthlySummary || { 
+    dueCount: 0, 
+    overdueCount: 0, 
+    totalPaisa: 0 
+  };
+  const savingsAccounts = dashboardData?.savingsAccounts || [];
 
   const totalBalance = transactions.summary?.totalBalance || 0;
   const monthlyDeposits = transactions.summary?.monthlyDeposits || 0;
@@ -75,6 +80,24 @@ export default function MemberDashboard() {
 
   const hasOverdue = overdueCount > 0;
   const kycNotActive = user?.status !== 'active';
+
+  // Helper to flatten monthly savings from all accounts
+  const getAllMonthlyRows = () => {
+    const rows = [];
+    for (const account of monthlySavings) {
+      for (const period of account.periods || []) {
+        rows.push({
+          ...period,
+          savingsType: 'monthly',
+          __computed: true,
+          _id: `monthly-${account.accountNumber || 1}-${period.period}`,
+          totalDuePaisa: period.totalPaisa,
+          accountNumber: account.accountNumber || 1,
+        });
+      }
+    }
+    return rows;
+  };
 
   const handlePayDue = async (dueId) => {
     setPayingDueId(dueId);
@@ -322,14 +345,8 @@ export default function MemberDashboard() {
               />
             )}
             {(() => {
-              // Build monthly rows from computed data
-              const monthlyRows = (monthly?.periods || []).map(period => ({
-                ...period,
-                savingsType: 'monthly',
-                __computed: true,
-                _id: `monthly-${period.period}`,
-                totalDuePaisa: period.totalPaisa,
-              }));
+              // Get all monthly rows from all accounts
+              const monthlyRows = getAllMonthlyRows();
 
               // Combine computed monthly rows with real dues (excluding unpaid monthly)
               const realDues = dues.items.filter(d => d.savingsType !== 'monthly' || d.status === 'paid');
@@ -342,6 +359,7 @@ export default function MemberDashboard() {
                       <tr>
                         <th className="th">{tr('savings.period')}</th>
                         <th className="th">{tr('savings.type')}</th>
+                        <th className="th">{tr('savings.account')}</th>
                         <th className="th">{tr('savings.amount')}</th>
                         <th className="th">{tr('savings.status')}</th>
                         <th className="th">{tr('members.actions')}</th>
@@ -353,6 +371,9 @@ export default function MemberDashboard() {
                           <td className="td text-brand-700">{due.period}</td>
                           <td className="td capitalize text-brand-700">
                             {due.__computed ? tr('savings.currentMonth') : ''} {tr(`savings.${due.savingsType}`) || due.savingsType}
+                          </td>
+                          <td className="td text-brand-700">
+                            {due.accountNumber ? `#${due.accountNumber}` : '—'}
                           </td>
                           <td className="td font-mono font-semibold text-brand-900">
                             {formatMoney(due.totalDuePaisa || 0)}
