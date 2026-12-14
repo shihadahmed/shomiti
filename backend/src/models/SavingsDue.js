@@ -5,6 +5,7 @@ const savingsDueSchema = new mongoose.Schema(
   {
     dueNo: { type: String, required: true, unique: true, uppercase: true, trim: true },
     member: { type: mongoose.Schema.Types.ObjectId, ref: 'Member', required: true, index: true },
+    savingsAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'MemberSavingsAccount', index: true },
     savingsType: { type: String, enum: SAVINGS_TYPE_VALUES, required: true, index: true },
     period: { type: String, required: true }, // e.g., "2026-01", "2026-H1", "2026-H2"
     principalPaisa: { type: Number, required: true, min: 0 },
@@ -41,7 +42,7 @@ const savingsDueSchema = new mongoose.Schema(
   },
 );
 
-savingsDueSchema.index({ member: 1, savingsType: 1, period: 1 }, { unique: true });
+savingsDueSchema.index({ member: 1, savingsAccount: 1, savingsType: 1, period: 1 }, { unique: true });
 savingsDueSchema.index({ status: 1, dueDate: 1 });
 
 savingsDueSchema.virtual('principal').get(function principal() {
