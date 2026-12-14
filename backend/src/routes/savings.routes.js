@@ -23,6 +23,7 @@ import {
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
 import * as settingsController from '../controllers/savings-settings.controller.js';
+import memberSavingsAccountRoutes from './member-savings-account.routes.js';
 
 const router = Router();
 
@@ -103,6 +104,10 @@ router.post(
   validate,
   savingsController.payMonthlySaving,
 );
+
+// Member Savings Account routes (member applications + admin approvals)
+// Must be BEFORE requireStaff middleware so members can access /my/accounts
+router.use('/', memberSavingsAccountRoutes);
 
 // Staff endpoints below
 router.use(requireStaff);
