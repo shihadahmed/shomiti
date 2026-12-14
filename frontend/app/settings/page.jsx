@@ -29,6 +29,7 @@ import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
 import { ManualEntryModal } from '@/components/savings/ManualEntryModal';
 import { SavingsConfigSection } from '@/components/savings/SavingsConfigSection';
+import { SavingsAccountsSection } from '@/components/savings/SavingsAccountsSection';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -37,6 +38,7 @@ export default function SettingsPage() {
   const logout = useAuthStore((state) => state.logout);
   const hasRole = useAuthStore((state) => state.hasRole);
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const user = useAuthStore((state) => state.user);
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -301,8 +303,10 @@ export default function SettingsPage() {
 
   if (!isAuthenticated) return null;
 
+  const isMember = user?.memberId;
   const tabs = [
     { value: 'general', label: tr('settings.general') || 'General' },
+    ...(isMember ? [{ value: 'savingsAccounts', label: tr('settings.mySavings') || 'My Savings' }] : []),
     ...(canManageSavings ? [{ value: 'savings', label: tr('settings.savingsRules') || 'Savings & Payment Rules' }] : []),
   ];
 
@@ -331,6 +335,10 @@ export default function SettingsPage() {
             currentLang={lang}
             onSelectLang={setLang}
           />
+        )}
+
+        {activeTab === 'savingsAccounts' && (
+          <SavingsAccountsSection />
         )}
 
         {activeTab === 'savings' && (
