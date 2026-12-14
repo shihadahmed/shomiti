@@ -96,6 +96,14 @@ export const SAVINGS_DUE_STATUS = Object.freeze({
 
 export const SAVINGS_DUE_STATUS_VALUES = Object.freeze(Object.values(SAVINGS_DUE_STATUS));
 
+export const MEMBER_SAVINGS_ACCOUNT_STATUS = Object.freeze({
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+});
+
+export const MEMBER_SAVINGS_ACCOUNT_STATUS_VALUES = Object.freeze(Object.values(MEMBER_SAVINGS_ACCOUNT_STATUS));
+
 export const SAVINGS_ACCOUNT_TYPES = Object.freeze({
   GENERAL: 'general',
   FIXED: 'fixed',
