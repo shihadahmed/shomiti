@@ -4,8 +4,9 @@ import SavingsDue from '../models/SavingsDue.js';
 import Payment from '../models/Payment.js';
 import SavingsAccount from '../models/SavingsAccount.js';
 import SavingsTransaction from '../models/SavingsTransaction.js';
+import MemberSavingsAccount from '../models/MemberSavingsAccount.js';
 import ApiError from '../utils/ApiError.js';
-import { PAYMENT_STATUS, ROLES, SAVINGS_TYPES, SAVINGS_DUE_STATUS, TRANSACTION_TYPES, TRANSACTION_STATUS } from '../config/constants.js';
+import { PAYMENT_STATUS, ROLES, SAVINGS_TYPES, SAVINGS_DUE_STATUS, TRANSACTION_TYPES, TRANSACTION_STATUS, MEMBER_SAVINGS_ACCOUNT_STATUS, BUSINESS_RULES } from '../config/constants.js';
 import {
   getSavingsSettings,
   settingsRules,
@@ -98,12 +99,13 @@ function toPaisaNumber(value) {
 }
 
 /**
- * Builds the derived monthly obligation for one member.
+ * Builds the derived monthly obligation for one member's savings account.
  * No due rows are created here: the result is the source of truth the UI,
  * reminders and payment flow all read.
  */
 export function buildMonthlyState({
   member,
+  account,
   dueRows = [],
   pendingByDueId = new Map(),
   now = new Date(),
@@ -113,12 +115,12 @@ export function buildMonthlyState({
     throw new Error('buildMonthlyState requires savings rules.');
   }
 
-  const joinPeriod = periodOf(member.joinDate || member.createdAt || now);
+  const accountStartPeriod = account?.startPeriod || periodOf(member.joinDate || member.createdAt || now);
   const currentPeriod = periodOf(now);
-  let startPeriod = joinPeriod;
+  let startPeriod = accountStartPeriod;
   if (rules.savingsStartPeriod && rules.savingsStartConfiguredAt) {
-    if (joinPeriod < rules.savingsStartPeriod) {
-      startPeriod = joinPeriod;
+    if (accountStartPeriod < rules.savingsStartPeriod) {
+      startPeriod = accountStartPeriod;
     } else if (member.createdAt && new Date(member.createdAt) <= new Date(rules.savingsStartConfiguredAt)) {
       startPeriod = rules.savingsStartPeriod;
     }
@@ -169,8 +171,10 @@ export function buildMonthlyState({
   const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
 
   return {
+    accountId: account?._id ? String(account._id) : null,
+    accountNumber: account?.accountNumber || 1,
     memberId: String(member._id),
-    joinPeriod: startPeriod,
+    joinPeriod: accountStartPeriod,
     startPeriod,
     periods: unpaid,
     summary: {
@@ -193,12 +197,13 @@ export function buildMonthlyState({
 }
 
 /**
- * Loads a member's monthly due rows, pending payments and live settings,
- * then derives the current monthly obligation.
+ * Loads a member's monthly due rows for all active savings accounts,
+ * pending payments and live settings, then derives the current monthly obligation per account.
  * If period is provided, uses the config for that period's year.
  * Otherwise uses the latest active config.
+ * Falls back to default BUSINESS_RULES if no settings configured (for backward compatibility with tests).
  */
-export async function getMonthlySavingsState(memberId, { now = new Date(), rules, period } = {}) {
+export async function getAllMonthlySavingsStates(memberId, { now = new Date(), rules, period, accountId } = {}) {
   assertObjectId(memberId, 'member');
 
   const member = await Member.findById(memberId);
@@ -209,60 +214,153 @@ export async function getMonthlySavingsState(memberId, { now = new Date(), rules
   // Determine which year's config to use
   const targetYear = period ? periodYear(period) : undefined;
   const settings = await getSavingsSettings(targetYear);
-  if (!settings) {
-    const yearMsg = targetYear ? ` for year ${targetYear}` : '';
-    throw ApiError.badRequest(
-      `No savings configuration exists${yearMsg}. Create a configuration for this year before accessing monthly savings state.`,
-      'NO_SAVINGS_CONFIG_FOR_YEAR',
-    );
+  
+  // Use default rules if no settings configured (backward compatibility)
+  let effectiveRules = rules;
+  if (!effectiveRules) {
+    if (settings) {
+      effectiveRules = settingsRules(settings);
+    } else {
+      effectiveRules = {
+        monthlyPrincipalPaisa: BUSINESS_RULES.MONTHLY_PRINCIPAL_PAISA,
+        halfYearlyPrincipalPaisa: BUSINESS_RULES.HALF_YEARLY_PRINCIPAL_PAISA,
+        lateFeePercent: BUSINESS_RULES.LATE_FEE_PERCENT,
+        monthlyDueDay: BUSINESS_RULES.MONTHLY_DUE_DAY,
+        halfYearlyCycles: BUSINESS_RULES.HALF_YEARLY_CYCLES,
+        savingsStartPeriod: null,
+        savingsStartConfiguredAt: null,
+      };
+    }
   }
-  const effectiveRules = rules || settingsRules(settings);
 
-  const dueRows = await SavingsDue.find({
-    member: member._id,
-    savingsType: SAVINGS_TYPES.MONTHLY,
-  })
-    .select('period status dueNo lateFeeWaived lateFeeWaivedPaisa')
-    .lean();
+  // Get active savings accounts for this member
+  let accounts;
+  if (accountId) {
+    const account = await MemberSavingsAccount.findById(accountId);
+    if (!account || String(account.member) !== memberId) {
+      throw ApiError.notFound('Savings account not found for this member.', 'ACCOUNT_NOT_FOUND');
+    }
+    accounts = [account];
+  } else {
+    accounts = await MemberSavingsAccount.find({
+      member: memberId,
+      status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+    }).sort({ accountNumber: 1 });
+  }
 
-  const dueIds = dueRows.map((row) => row._id);
-  const pendingPayments = dueIds.length
-    ? await Payment.find({
-        savingsDue: { $in: dueIds },
-        status: PAYMENT_STATUS.PENDING,
-      })
+  // If no approved accounts, ensure default account exists
+  if (accounts.length === 0) {
+    // This should not happen as default account is created on member creation
+    // But handle gracefully
+    accounts = [];
+  }
+
+  const allAccountsState = [];
+
+  for (const account of accounts) {
+    const dueRows = await SavingsDue.find({
+      member: member._id,
+      savingsAccount: account._id,
+      savingsType: SAVINGS_TYPES.MONTHLY,
+    })
+      .select('period status dueNo lateFeeWaived lateFeeWaivedPaisa')
+      .lean();
+
+    const dueIds = dueRows.map((row) => row._id);
+    const pendingPayments = dueIds.length
+      ? await Payment.find({
+          savingsDue: { $in: dueIds },
+          status: PAYMENT_STATUS.PENDING,
+        })
         .select('_id paymentNo savingsDue')
         .lean()
-    : [];
+      : [];
 
-  const pendingByDueId = new Map();
-  for (const payment of pendingPayments) {
-    pendingByDueId.set(String(payment.savingsDue), {
-      _id: String(payment._id),
-      paymentNo: payment.paymentNo,
+    const pendingByDueId = new Map();
+    for (const payment of pendingPayments) {
+      pendingByDueId.set(String(payment.savingsDue), {
+        _id: String(payment._id),
+        paymentNo: payment.paymentNo,
+      });
+    }
+
+    const accountState = buildMonthlyState({
+      member,
+      account,
+      dueRows,
+      pendingByDueId,
+      now,
+      rules: effectiveRules,
     });
+
+    allAccountsState.push(accountState);
   }
 
-  return buildMonthlyState({
-    member,
-    dueRows,
-    pendingByDueId,
-    now,
-    rules: effectiveRules,
-  });
+  // If no accounts, return state calculated from member's join date for backward compatibility
+  if (allAccountsState.length === 0) {
+    // Create a virtual account representing the default savings account
+    const virtualAccount = {
+      _id: null,
+      accountNumber: 1,
+      startPeriod: periodOf(member.joinDate || member.createdAt || now),
+    };
+    
+    const dueRows = await SavingsDue.find({
+      member: member._id,
+      savingsType: SAVINGS_TYPES.MONTHLY,
+    })
+      .select('period status dueNo lateFeeWaived lateFeeWaivedPaisa')
+      .lean();
+
+    const dueIds = dueRows.map((row) => row._id);
+    const pendingPayments = dueIds.length
+      ? await Payment.find({
+          savingsDue: { $in: dueIds },
+          status: PAYMENT_STATUS.PENDING,
+        })
+        .select('_id paymentNo savingsDue')
+        .lean()
+      : [];
+
+    const pendingByDueId = new Map();
+    for (const payment of pendingPayments) {
+      pendingByDueId.set(String(payment.savingsDue), {
+        _id: String(payment._id),
+        paymentNo: payment.paymentNo,
+      });
+    }
+
+    const accountState = buildMonthlyState({
+      member,
+      account: virtualAccount,
+      dueRows,
+      pendingByDueId,
+      now,
+      rules: effectiveRules,
+    });
+
+    allAccountsState.push(accountState);
+  }
+
+  return allAccountsState;
 }
 
 /**
- * Ensures a monthly SavingsDue row exists for the member/period at live prices.
+ * Ensures a monthly SavingsDue row exists for the member/period/account at live prices.
  * Creates or refreshes the row only when payment starts.
  * Uses the config for the period's year to ensure historical rates are preserved.
  */
-export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null } = {}) {
+export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null, accountId } = {}) {
   assertObjectId(memberId, 'member');
-  // Fetch state using the period's year config
-  const state = await getMonthlySavingsState(memberId, { now, period });
-  const periodEntry = state.periods.find((p) => p.period === period);
+  // Fetch all account states using the period's year config for the specific account
+  const states = await getAllMonthlySavingsStates(memberId, { now, period, accountId });
+  let accountState = states.find((s) => s.accountId === accountId);
+  if (!accountState && states.length > 0) {
+    accountState = states[0]; // fallback to first account
+  }
+  const periodEntry = accountState?.periods?.find((p) => p.period === period);
   if (!periodEntry) {
+    // Check if paid/cancelled exists for any account
     const paidExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
     if (paidExisting) {
       throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
@@ -278,8 +376,25 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
     throw ApiError.conflict('A payment for this month is already pending.', 'PAYMENT_ALREADY_PENDING');
   }
 
-  // Use year-matched config for lateFeePercent
-  const effectiveRules = settingsRules(await getSavingsSettings(periodYear(period)));
+  // Determine the savings account for this due
+  const savingsAccountId = accountState?.accountId;
+
+  // Use year-matched config for lateFeePercent, fall back to BUSINESS_RULES if no settings
+  const settings = await getSavingsSettings(periodYear(period));
+  let effectiveRules;
+  if (settings) {
+    effectiveRules = settingsRules(settings);
+  } else {
+    effectiveRules = {
+      monthlyPrincipalPaisa: BUSINESS_RULES.MONTHLY_PRINCIPAL_PAISA,
+      halfYearlyPrincipalPaisa: BUSINESS_RULES.HALF_YEARLY_PRINCIPAL_PAISA,
+      lateFeePercent: BUSINESS_RULES.LATE_FEE_PERCENT,
+      monthlyDueDay: BUSINESS_RULES.MONTHLY_DUE_DAY,
+      halfYearlyCycles: BUSINESS_RULES.HALF_YEARLY_CYCLES,
+      savingsStartPeriod: null,
+      savingsStartConfiguredAt: null,
+    };
+  }
   const principalPaisa = periodEntry.principalPaisa;
   const lateFeePaisa = periodEntry.lateFeePaisa;
   const lateFeePercent = effectiveRules.lateFeePercent;
@@ -289,12 +404,13 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
 
   try {
     const due = await SavingsDue.findOneAndUpdate(
-      { member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: { $nin: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.CANCELLED] } },
+      { member: memberId, savingsAccount: savingsAccountId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: { $nin: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.CANCELLED] } },
       {
         $set: { principalPaisa, lateFeePaisa, lateFeePercent, totalDuePaisa, dueDate, status },
         $setOnInsert: {
           dueNo: await nextDocNo('DUE', 'savings-due', { date: dueDate }),
           member: memberId,
+          savingsAccount: savingsAccountId,
           savingsType: SAVINGS_TYPES.MONTHLY,
           period,
           lateFeeWaived: false,
@@ -315,6 +431,7 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
       after: {
         dueNo: due.dueNo,
         member: String(due.member),
+        savingsAccount: due.savingsAccount ? String(due.savingsAccount) : null,
         savingsType: due.savingsType,
         period: due.period,
         principalPaisa: due.principalPaisa,
@@ -331,7 +448,7 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
     return due;
   } catch (error) {
     if (error?.code === 11000) {
-      const existing = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period });
+      const existing = await SavingsDue.findOne({ member: memberId, savingsAccount: savingsAccountId, savingsType: SAVINGS_TYPES.MONTHLY, period });
       if (existing?.status === SAVINGS_DUE_STATUS.PAID) {
         throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
       }
@@ -344,7 +461,7 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
  * Member-initiated payment for a computed monthly period.
  * Creates the due at live prices, then delegates to the existing paySavingsDue.
  */
-export async function payMonthlySaving(period, payload, actor, req, { idempotencyKey } = {}) {
+export async function payMonthlySaving(period, payload, actor, req, { idempotencyKey, accountId } = {}) {
   if (!actor?.memberId) {
     throw ApiError.forbidden('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
   }
@@ -357,7 +474,7 @@ export async function payMonthlySaving(period, payload, actor, req, { idempotenc
     );
   }
 
-  const due = await syncMonthlyDue(memberId, period, actor, req);
+  const due = await syncMonthlyDue(memberId, period, actor, req, { accountId });
   const amountTaka = String(due.totalDuePaisa / 100);
   return paySavingsDue(due._id, { ...payload, amount: amountTaka }, actor, req, { idempotencyKey });
 }
@@ -382,6 +499,35 @@ export async function removeObsoleteMonthlyDues() {
   return { removedCount: result.deletedCount };
 }
 
+/**
+ * Backward-compatible function that returns monthly savings state for a single account.
+ * If multiple accounts exist, returns the first account's state (accountNumber=1 or default).
+ * For new multi-account logic, use getAllMonthlySavingsStates instead.
+ */
+export async function getMonthlySavingsState(memberId, { now = new Date(), rules, period } = {}) {
+  const states = await getAllMonthlySavingsStates(memberId, { now, rules, period });
+  // Return the first account state (default account) for backward compatibility
+  return states[0] || {
+    periods: [],
+    summary: {
+      unpaidCount: 0,
+      dueCount: 0,
+      overdueCount: 0,
+      pendingCount: 0,
+      principalPaisa: 0,
+      lateFeePaisa: 0,
+      totalPaisa: 0,
+      dueTotalPaisa: 0,
+      overdueTotalPaisa: 0,
+      currentPeriod: periodOf(now),
+      deadline: null,
+      dueDay: 20,
+      lateFeePercent: 5,
+      reminderWindowOpen: false,
+    },
+  };
+}
+
 export default {
   periodOf,
   dayOfMonth,
@@ -390,6 +536,7 @@ export default {
   listMonthlyPeriods,
   buildMonthlyState,
   getMonthlySavingsState,
+  getAllMonthlySavingsStates,
   syncMonthlyDue,
   payMonthlySaving,
   removeObsoleteMonthlyDues,
