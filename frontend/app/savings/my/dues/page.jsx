@@ -255,44 +255,49 @@ export default function MyDuesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-amber-200/50">
-                  {monthlyPeriods.map((period) => (
-                    <tr key={period.period} className="hover:bg-amber-50/50">
-                      <td className="px-3 py-2 text-xs text-amber-900 font-mono">{period.period}</td>
-                      <td className="px-3 py-2 text-right font-mono">{formatMoney(period.principalPaisa)}</td>
-                      <td className="px-3 py-2 text-right font-mono text-rose-600">{formatMoney(period.lateFeePaisa)}</td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-amber-900">{formatMoney(period.totalPaisa)}</td>
-                      <td className="px-3 py-2 text-xs text-amber-700">{formatDate(period.dueDate)}</td>
-                      <td className="px-3 py-2">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold ${
-                          period.status === 'overdue' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {period.isCurrentPeriod && (
-                            <span className="mr-1">{tr('savings.currentMonth')}</span>
+                  {monthlyPeriods.map((period) => {
+                    const isHistorical = !period.isCurrentPeriod;
+                    return (
+                      <tr key={period.period} className="hover:bg-amber-50/50">
+                        <td className="px-3 py-2 text-xs text-amber-900 font-mono">{period.period}</td>
+                        <td className="px-3 py-2 text-right font-mono">{formatMoney(period.principalPaisa)}</td>
+                        <td className="px-3 py-2 text-right font-mono text-rose-600">{formatMoney(period.lateFeePaisa)}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-amber-900">{formatMoney(period.totalPaisa)}</td>
+                        <td className="px-3 py-2 text-xs text-amber-700">{formatDate(period.dueDate)}</td>
+                        <td className="px-3 py-2">
+                          <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-semibold ${
+                            period.status === 'overdue' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {period.isCurrentPeriod && (
+                              <span className="mr-1">{tr('savings.currentMonth')}</span>
+                            )}
+                            {tr(`savings.${period.status}`)}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <>
+                          {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && isHistorical && (
+                            <span className="text-xs text-amber-700">{tr('savings.pastMonthStaffOnly')}</span>
                           )}
-                          {tr(`savings.${period.status}`)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && isHistorical && (
-                          <span className="text-xs text-amber-700">{tr('savings.pastMonthStaffOnly')}</span>
-                        )}
-                        {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && !isHistorical && (
-                          <button
-                            type="button"
-                            className="btn-primary text-xs px-3 py-1.5"
-                            onClick={() => openPay({ ...period, kind: 'monthly', dueNo: period.period, totalDuePaisa: period.totalPaisa })}>
-                            {tr('savings.pay')}
-                          </button>
-                        )}
-                        {(period.status === 'due' || period.status === 'overdue') && period.pendingPayment && (
-                          <span className="text-xs text-amber-600">{tr('savings.pendingReview')}</span>
-                        )}
-                        {period.status === 'paid' && (
-                          <span className="text-xs text-emerald-600">{tr('savings.monthlyPaid')}</span>
-                        )}
+                          {(period.status === 'due' || period.status === 'overdue') && !period.pendingPayment && !isHistorical && (
+                            <button
+                              type="button"
+                              className="btn-primary text-xs px-3 py-1.5"
+                              onClick={() => openPay({ ...period, kind: 'monthly', dueNo: period.period, totalDuePaisa: period.totalPaisa })}>
+                              {tr('savings.pay')}
+                            </button>
+                          )}
+                          {(period.status === 'due' || period.status === 'overdue') && period.pendingPayment && (
+                            <span className="text-xs text-amber-600">{tr('savings.pendingReview')}</span>
+                          )}
+                          {period.status === 'paid' && (
+                            <span className="text-xs text-emerald-600">{tr('savings.monthlyPaid')}</span>
+                          )}
+                          </>
                       </td>
                     </tr>
-                  ))}
+                  )
+                  })}
                 </tbody>
               </table>
             </div>
