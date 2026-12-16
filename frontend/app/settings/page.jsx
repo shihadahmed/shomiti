@@ -96,7 +96,6 @@ export default function SettingsPage() {
   const [memberSearchResults, setMemberSearchResults] = useState([]);
   const [memberSearchLoading, setMemberSearchLoading] = useState(false);
   const [monthlySelection, setMonthlySelection] = useState([]);
-  const [waiveLateFee, setWaiveLateFee] = useState(false);
   const [manualEntryError, setManualEntryError] = useState('');
   const [prefilledMember, setPrefilledMember] = useState(null);
 
@@ -191,10 +190,6 @@ export default function SettingsPage() {
     setMonthlySelection((prev) => (checked ? [...prev, period] : prev.filter((p) => p !== period)));
   };
 
-  const handleWaiveChange = (checked) => {
-    setWaiveLateFee(checked);
-  };
-
   const handleRecordEntry = (item) => {
     const periods = item.unpaidMonths.map((m) => m.period);
     setPrefilledMember(item.member);
@@ -223,11 +218,9 @@ export default function SettingsPage() {
     setManualEntryError('');
 
     const isMonthly = manualEntryForm.savingsType === 'monthly';
-    const periods = isMonthly ? monthlySelection : [manualEntryForm.period];
-    if (isMonthly && periods.length === 0) {
-      setManualEntryError(tr('savings.selectMonthRequired') || 'Please select at least one month');
-      return;
-    }
+    const selectedPeriods = isMonthly ? monthlySelection : [manualEntryForm.period];
+    // When no periods selected, fall back to the form's period field
+    const periods = selectedPeriods.length > 0 ? selectedPeriods : [manualEntryForm.period];
 
     setManualEntryLoading(true);
     const failures = [];
@@ -247,7 +240,9 @@ export default function SettingsPage() {
           note: manualEntryForm.note || undefined,
         };
         if (isMonthly) {
-          payload.waiveLateFee = waiveLateFee;
+          // Manual Savings Entry: Late fee is always 0, no waiver needed
+          // Allow Super Admin, Admin, Treasurer to submit any period even if member is not eligible
+          payload.allowPaidOverride = canManageSavings;
         } else {
           payload.amount = Number(manualEntryForm.amount);
           payload.isCustomAmount = manualEntryForm.isCustomAmount;
@@ -267,7 +262,6 @@ export default function SettingsPage() {
       toast.success(tr('savings.manualEntryCreated') || 'Manual savings entry created successfully');
       setManualEntryOpen(false);
       setMonthlySelection([]);
-      setWaiveLateFee(false);
       setPrefilledMember(null);
       setManualEntryForm({
         memberId: '',
@@ -390,8 +384,6 @@ export default function SettingsPage() {
             monthlyLoading={false}
             selectedPeriods={monthlySelection}
             onSelectionChange={handleSelectionChange}
-            waiveLateFee={waiveLateFee}
-            onWaiveChange={handleWaiveChange}
             error={manualEntryError}
             prefilledPeriods={monthlySelection}
             prefilledMember={prefilledMember}
