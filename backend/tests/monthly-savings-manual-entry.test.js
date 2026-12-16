@@ -66,7 +66,7 @@ beforeEach(async () => {
   ]);
 });
 
-test('a monthly entry ignores amount and records the principal when waived', async () => {
+test('a monthly manual entry always has zero late fee (no waiver needed)', async () => {
   const member = await Member.create({
     code: 'SNN-TEST',
     fullName: 'Test Member',
@@ -91,16 +91,17 @@ test('a monthly entry ignores amount and records the principal when waived', asy
     isCustomAmount: true,
     method: 'bkash',
     paidAt: PAST_DATE,
-    waiveLateFee: true,
+    waiveLateFee: true, // ignored for manual entries
   }, staffActor, null);
 
+  // Manual entries always have zero late fee
   assert.equal(result.due.lateFeePaisa, 0);
-  assert.equal(result.due.lateFeeWaived, true);
-  assert.equal(result.due.lateFeeWaivedPaisa, 50000);
-  assert.equal(result.payment.amountPaisa, 1000000);
+  assert.equal(result.due.lateFeeWaived, false); // no waiver needed for manual entries
+  assert.equal(result.due.lateFeeWaivedPaisa, 0);
+  assert.equal(result.payment.amountPaisa, 1000000); // principal only
 });
 
-test('a monthly entry without a waiver pays principal plus late fee', async () => {
+test('a monthly manual entry without waiver flag still has zero late fee', async () => {
   const member = await Member.create({
     code: 'SNN-TEST2',
     fullName: 'Test Member 2',
@@ -124,8 +125,10 @@ test('a monthly entry without a waiver pays principal plus late fee', async () =
     method: 'bkash',
     paidAt: PAST_DATE,
   }, admin, null);
+  // Manual entries always have zero late fee regardless of waiveLateFee flag
+  assert.equal(result.due.lateFeePaisa, 0);
   assert.equal(result.due.lateFeeWaived, false);
-  assert.equal(result.payment.amountPaisa, 1050000);
+  assert.equal(result.payment.amountPaisa, 1000000); // principal only
 });
 
 test('a waiver on a non-monthly entry is rejected', async () => {
