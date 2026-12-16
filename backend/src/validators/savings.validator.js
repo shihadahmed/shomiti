@@ -189,6 +189,7 @@ export const createManualEntryRules = [
   }),
   body('waiveLateFee').optional().isBoolean().toBoolean(),
   body('isCustomAmount').optional().isBoolean().toBoolean(),
+  body('allowPaidOverride').optional().isBoolean().toBoolean(),
   body().custom((_value, { req }) => {
     if (req.body.savingsType === 'monthly') {
       if (req.body.isCustomAmount === true) throw new Error('validation.enum');
@@ -217,6 +218,7 @@ export const createManualHalfYearlyEntryRules = [
     return true;
   }),
   body('waiveLateFee').optional().isBoolean().toBoolean(),
+  body('allowPaidOverride').optional().isBoolean().toBoolean(),
   body('method').isIn(PAYMENT_METHOD_VALUES).withMessage('validation.enum'),
   body('paidAt').optional().isISO8601().withMessage('validation.date'),
   body('providerRef').optional({ values: 'falsy' }).trim().isLength({ max: 120 }),
@@ -231,6 +233,7 @@ export const historicalDuesRules = [
   query('search').optional().trim(),
   query('period').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
   query('startPeriod').optional().matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('validation.period'),
+  query('includePaid').optional().isBoolean().toBoolean(),
 ];
 
 // Member Savings Account validators (re-exported from dedicated validator file)
