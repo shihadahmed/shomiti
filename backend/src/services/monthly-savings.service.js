@@ -349,8 +349,18 @@ export async function getAllMonthlySavingsStates(memberId, { now = new Date(), r
  * Ensures a monthly SavingsDue row exists for the member/period/account at live prices.
  * Creates or refreshes the row only when payment starts.
  * Uses the config for the period's year to ensure historical rates are preserved.
+ * @param {string} memberId - Member ID
+ * @param {string} period - Period (YYYY-MM)
+ * @param {Object} actor - Actor user
+ * @param {Object} req - Request object
+ * @param {Object} options - Options
+ * @param {Date} options.now - Current date
+ * @param {Object} options.session - MongoDB session
+ * @param {string} options.accountId - Savings account ID
+ * @param {boolean} options.allowPaidOverride - Allow override for paid months (correction entry) or for periods outside member's eligibility (historical entry by staff)
+ * @param {boolean} options.isManualEntry - If true, force lateFeePaisa = 0 (manual entry by staff)
  */
-export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null, accountId } = {}) {
+export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null, accountId, allowPaidOverride = false, isManualEntry = false } = {}) {
   assertObjectId(memberId, 'member');
   // Fetch all account states using the period's year config for the specific account
   const states = await getAllMonthlySavingsStates(memberId, { now, period, accountId });
@@ -358,18 +368,72 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
   if (!accountState && states.length > 0) {
     accountState = states[0]; // fallback to first account
   }
-  const periodEntry = accountState?.periods?.find((p) => p.period === period);
+  let periodEntry = accountState?.periods?.find((p) => p.period === period);
+  
+  // If no period entry (member not eligible for this period), check for existing paid/cancelled
   if (!periodEntry) {
     // Check if paid/cancelled exists for any account
     const paidExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.PAID });
     if (paidExisting) {
+      if (allowPaidOverride) {
+        // Return the paid due so a correction entry can be created
+        return paidExisting;
+      }
       throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
     }
     const cancelledExisting = await SavingsDue.findOne({ member: memberId, savingsType: SAVINGS_TYPES.MONTHLY, period, status: SAVINGS_DUE_STATUS.CANCELLED });
     if (cancelledExisting) {
+      if (allowPaidOverride) {
+        // Return the cancelled due so a correction entry can be created
+        return cancelledExisting;
+      }
       throw ApiError.conflict('This month has been cancelled.', 'DUE_CANCELLED');
     }
-    throw ApiError.badRequest('That month is not payable for this member.', 'PERIOD_NOT_PAYABLE');
+    
+    // If allowPaidOverride is true (staff with savings.manual_entry_all permission),
+    // allow creating a manual entry for any period, even outside member's eligibility
+    if (!allowPaidOverride) {
+      throw ApiError.badRequest('That month is not payable for this member.', 'PERIOD_NOT_PAYABLE');
+    }
+    
+    // For historical entry by staff: calculate due amounts using year-matched config
+    // Determine the savings account for this due
+    const savingsAccountId = accountState?.accountId;
+    
+    // Use year-matched config for lateFeePercent, fall back to BUSINESS_RULES if no settings
+    const settings = await getSavingsSettings(periodYear(period));
+    let effectiveRules;
+    if (settings) {
+      effectiveRules = settingsRules(settings);
+    } else {
+      effectiveRules = {
+        monthlyPrincipalPaisa: BUSINESS_RULES.MONTHLY_PRINCIPAL_PAISA,
+        halfYearlyPrincipalPaisa: BUSINESS_RULES.HALF_YEARLY_PRINCIPAL_PAISA,
+        lateFeePercent: BUSINESS_RULES.LATE_FEE_PERCENT,
+        monthlyDueDay: BUSINESS_RULES.MONTHLY_DUE_DAY,
+        halfYearlyCycles: BUSINESS_RULES.HALF_YEARLY_CYCLES,
+        savingsStartPeriod: null,
+        savingsStartConfiguredAt: null,
+      };
+    }
+    const principalPaisa = effectiveRules.monthlyPrincipalPaisa;
+    const lateFeePercent = effectiveRules.lateFeePercent;
+    const dueDay = effectiveRules.monthlyDueDay;
+    const dueDate = monthlyDueDate(period, dueDay);
+    // Manual entries ALWAYS have zero late fee
+    const lateFeePaisa = isManualEntry ? 0 : (now > dueDate ? Math.round(principalPaisa * lateFeePercent / 100) : 0);
+    const totalPaisa = principalPaisa + lateFeePaisa;
+    const status = isManualEntry ? SAVINGS_DUE_STATUS.DUE : (now > dueDate ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE);
+    
+    // Create a virtual periodEntry for the upsert below (assign to outer variable)
+    periodEntry = {
+      principalPaisa,
+      lateFeePaisa,
+      lateFeePercent,
+      totalPaisa,
+      dueDate,
+      status,
+    };
   }
 
   if (periodEntry.pendingPayment) {
@@ -396,11 +460,13 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
     };
   }
   const principalPaisa = periodEntry.principalPaisa;
-  const lateFeePaisa = periodEntry.lateFeePaisa;
+  // Manual entries ALWAYS have zero late fee
+  const lateFeePaisa = isManualEntry ? 0 : periodEntry.lateFeePaisa;
   const lateFeePercent = effectiveRules.lateFeePercent;
-  const totalDuePaisa = periodEntry.totalPaisa;
+  const totalDuePaisa = principalPaisa + lateFeePaisa;
   const dueDate = periodEntry.dueDate;
-  const status = periodEntry.status;
+  // Manual entries don't have overdue status
+  const status = isManualEntry ? SAVINGS_DUE_STATUS.DUE : periodEntry.status;
 
   try {
     const due = await SavingsDue.findOneAndUpdate(
@@ -449,8 +515,14 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
   } catch (error) {
     if (error?.code === 11000) {
       const existing = await SavingsDue.findOne({ member: memberId, savingsAccount: savingsAccountId, savingsType: SAVINGS_TYPES.MONTHLY, period });
-      if (existing?.status === SAVINGS_DUE_STATUS.PAID) {
+      if (existing?.status === SAVINGS_DUE_STATUS.PAID && !allowPaidOverride) {
         throw ApiError.conflict('This month has already been paid.', 'DUE_ALREADY_PAID');
+      }
+      if (existing?.status === SAVINGS_DUE_STATUS.CANCELLED && !allowPaidOverride) {
+        throw ApiError.conflict('This month has been cancelled.', 'DUE_CANCELLED');
+      }
+      if (allowPaidOverride && (existing?.status === SAVINGS_DUE_STATUS.PAID || existing?.status === SAVINGS_DUE_STATUS.CANCELLED)) {
+        return existing;
       }
     }
     throw error;
