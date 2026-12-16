@@ -279,9 +279,10 @@ export default function MySavingsPage() {
                 <tbody className="divide-y divide-brand-100/80 bg-white">
                   {recentTransactions.map((txn) => {
                     const isCredit = txn.type === 'deposit';
+                    const txnDate = txn.postedAt || txn.createdAt;
                     return (
                       <tr key={txn._id} className="transition-colors hover:bg-brand-50/40">
-                        <td className="whitespace-nowrap px-5 py-3 text-xs text-brand-700">{formatDate(txn.createdAt)}</td>
+                        <td className="whitespace-nowrap px-5 py-3 text-xs text-brand-700">{formatDate(txnDate)}</td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
                             isCredit ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'

@@ -477,7 +477,7 @@ export default function ApprovalsPage() {
                             {slip.paymentNo}
                           </td>
                           <td className="td py-3.5 whitespace-nowrap text-xs text-brand-600">
-                            {formatDate(slip.createdAt)}
+                            {formatDate(slip.paidAt || slip.createdAt)}
                           </td>
                           <td className="td py-3.5">
                             <p className="font-semibold text-brand-950">
@@ -890,7 +890,7 @@ function SlipReviewModal({
             </div>
             <div>
               <p className="text-xs text-brand-500">{tr('approvals.date')}</p>
-              <p className="mt-0.5 font-semibold text-brand-900">{formatDate(slip.createdAt)}</p>
+              <p className="mt-0.5 font-semibold text-brand-900">{formatDate(slip.paidAt || slip.createdAt)}</p>
             </div>
             <div>
               <p className="text-xs text-brand-500">{tr('members.name')}</p>

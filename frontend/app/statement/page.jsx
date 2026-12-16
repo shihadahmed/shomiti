@@ -263,7 +263,7 @@ export default function StatementPage() {
                 <tbody>
                   {transactions.map((txn) => (
                     <tr key={txn._id}>
-                      <td className="text-sm text-brand-600">{formatDate(txn.createdAt)}</td>
+                      <td className="text-sm text-brand-600">{formatDate(txn.postedAt || txn.createdAt)}</td>
                       <td>
                         <Badge variant={TYPE_VARIANTS[txn.type] || 'default'}>
                           {tr(`txn.${txn.type}`) || txn.type}

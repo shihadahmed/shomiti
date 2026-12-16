@@ -449,9 +449,9 @@ export default function SavingsPage() {
                           </span>
                         </td>
 
-                        {/* Date */}
+                        {/* Date - use postedAt for historical payments, fallback to createdAt */}
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs text-brand-700">
-                          {formatDate(txn.createdAt)}
+                          {formatDate(txn.postedAt || txn.createdAt)}
                         </td>
 
                         {/* Member Information */}

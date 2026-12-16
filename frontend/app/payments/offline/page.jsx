@@ -217,7 +217,7 @@ export default function OfflinePaymentPage() {
                     <td className="whitespace-nowrap px-5 py-3 text-right font-mono text-sm">{formatMoney(slip.amountPaisa)}</td>
                     <td className="px-4 py-3 font-mono text-xs text-brand-600">{slip.providerRef || '—'}</td>
                     <td className="px-4 py-3"><StatusBadge status={slip.status} /></td>
-                    <td className="px-4 py-3 text-xs text-brand-700">{formatDate(slip.createdAt)}</td>
+                    <td className="px-4 py-3 text-xs text-brand-700">{formatDate(slip.paidAt || slip.createdAt)}</td>
                     <td className="whitespace-nowrap px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
                         {slip.slipUrl && (
