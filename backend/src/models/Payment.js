@@ -26,6 +26,7 @@ const paymentSchema = new mongoose.Schema(
     paidAt: Date,
     confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     confirmedAt: Date,
+    isCorrection: { type: Boolean, default: false, index: true },
     receiptNo: { type: String, trim: true, uppercase: true },
     slipUrl: { type: String, trim: true },
     slipPublicId: { type: String, trim: true },
