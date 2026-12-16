@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useLang } from '@/lib/useLang';
 import { apiPatch } from '@/lib/useApi';
@@ -11,6 +11,7 @@ import {
   Alert,
   Select,
   Badge,
+  Icon,
   Table,
   TableHeader,
   TableRow,
@@ -32,43 +33,68 @@ export function SavingsConfigSection({
   canManage,
   canConfigureRates,
   configHistory = [],
-  historyLoading,
+  historyLoading = false,
   fetchConfigHistory,
 }) {
   const { tr } = useLang();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  if (!canManage) return null;
-
   const currentYear = new Date().getFullYear();
 
-  const existingYears = useMemo(
-    () => new Set(configHistory.map((item) => Number(item.year))),
+  const safeHistory = useMemo(
+    () => (Array.isArray(configHistory) ? configHistory : []),
     [configHistory]
   );
 
-  // Dynamically build selectable years from existing history & current system year (no hardcoded start year)
+  const existingYears = useMemo(
+    () => new Set(safeHistory.map((item) => Number(item.year)).filter(Boolean)),
+    [safeHistory]
+  );
+
+  const sortedHistory = useMemo(
+    () => [...safeHistory].sort((a, b) => Number(b.year) - Number(a.year)),
+    [safeHistory]
+  );
+
+  const activeConfig = useMemo(
+    () => sortedHistory.find((item) => item.status === 'active') || sortedHistory[0] || null,
+    [sortedHistory]
+  );
+
   const availableYears = useMemo(() => {
-    const historyYears = configHistory.map((item) => Number(item.year)).filter(Boolean);
-    const minYear = historyYears.length > 0 ? Math.min(...historyYears, currentYear) : currentYear;
-    const maxYear = historyYears.length > 0 ? Math.max(...historyYears, currentYear) + 3 : currentYear + 3;
+    const historyYears = Array.from(existingYears);
+    const startYear =
+      historyYears.length > 0 ? Math.min(...historyYears, currentYear) : currentYear;
+    const endYear =
+      historyYears.length > 0 ? Math.max(...historyYears, currentYear) + 2 : currentYear + 2;
 
     const list = [];
-    for (let y = minYear; y <= maxYear; y += 1) {
+    for (let y = startYear; y <= endYear; y += 1) {
       if (!existingYears.has(y)) {
         list.push(String(y));
       }
     }
     return list;
-  }, [configHistory, currentYear, existingYears]);
+  }, [existingYears, currentYear]);
 
-  const sortedHistory = useMemo(
-    () => [...configHistory].sort((a, b) => Number(b.year) - Number(a.year)),
-    [configHistory]
-  );
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !submitting) {
+        setFormError('');
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen, submitting, setFormError]);
+
+  if (!canManage) return null;
 
   const openAddModal = () => {
+    if (!canConfigureRates) return;
     setFormError('');
+
     const maxExistingYear =
       sortedHistory.length > 0 ? Number(sortedHistory[0].year) : currentYear - 1;
     const defaultNextYear =
@@ -76,13 +102,15 @@ export function SavingsConfigSection({
       availableYears[0] ||
       String(currentYear);
 
-    const activeConfig = sortedHistory.find((item) => item.status === 'active') || sortedHistory[0];
-
     setForm((prev) => ({
       ...prev,
       year: defaultNextYear,
-      monthlyPrincipal: activeConfig ? String((activeConfig.monthlyPrincipalPaisa || 0) / 100) : '',
-      halfYearlyPrincipal: activeConfig ? String((activeConfig.halfYearlyPrincipalPaisa || 0) / 100) : '',
+      monthlyPrincipal: activeConfig
+        ? String(Number(activeConfig.monthlyPrincipalPaisa || 0) / 100)
+        : '',
+      halfYearlyPrincipal: activeConfig
+        ? String(Number(activeConfig.halfYearlyPrincipalPaisa || 0) / 100)
+        : '',
       monthlyDueDay: activeConfig ? String(activeConfig.monthlyDueDay ?? '') : '',
       lateFeePercent: activeConfig ? String(activeConfig.lateFeePercent ?? '') : '',
     }));
@@ -103,6 +131,7 @@ export function SavingsConfigSection({
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submitting || !canConfigureRates) return;
     setFormError('');
 
     const year = Number(form.year);
@@ -111,7 +140,7 @@ export function SavingsConfigSection({
     const dueDay = Number(form.monthlyDueDay);
     const lateFee = Number(form.lateFeePercent);
 
-    if (!Number.isInteger(year) || year < 1900 || year > currentYear + 10) {
+    if (!Number.isInteger(year) || year < 2000 || year > currentYear + 10) {
       setFormError(tr('savings.configYearHint') || 'Please select a valid year.');
       return;
     }
@@ -119,12 +148,17 @@ export function SavingsConfigSection({
     if (existingYears.has(year)) {
       setFormError(
         tr('savings.configYearExists') ||
-          `Rules for ${year} already exist and cannot be overwritten.`
+          `Rules for ${year} already exist and cannot be overwritten. Add rules for a new year instead.`
       );
       return;
     }
 
-    if (!Number.isFinite(monthly) || monthly <= 0 || !Number.isFinite(halfYearly) || halfYearly <= 0) {
+    if (
+      !Number.isFinite(monthly) ||
+      monthly <= 0 ||
+      !Number.isFinite(halfYearly) ||
+      halfYearly <= 0
+    ) {
       setFormError(tr('error.validation'));
       return;
     }
@@ -151,16 +185,23 @@ export function SavingsConfigSection({
 
       toast.success(tr('savings.configSaved'));
       setIsModalOpen(false);
-      await reload({ quiet: true });
+
+      if (typeof reload === 'function') {
+        await reload({ quiet: true });
+      }
       if (typeof fetchConfigHistory === 'function') {
         await fetchConfigHistory();
       }
     } catch (submitError) {
-      // Handle 409 Conflict for year already existing
       if (submitError?.response?.status === 409) {
-        setFormError(tr('savings.configYearExists') || `Rules for ${year} already exist and cannot be overwritten.`);
+        setFormError(
+          tr('savings.configYearExists') ||
+            `Rules for ${year} already exist and cannot be overwritten. Add rules for a new year instead.`
+        );
       } else {
-        setFormError(submitError?.response?.data?.message || submitError?.message || tr('error.generic'));
+        setFormError(
+          submitError?.response?.data?.message || submitError?.message || tr('error.generic')
+        );
       }
     } finally {
       setSubmitting(false);
@@ -186,9 +227,11 @@ export function SavingsConfigSection({
       <Alert variant="danger" title={tr('common.error')}>
         <div className="flex flex-wrap items-center gap-3">
           <span>{error}</span>
-          <Button type="button" variant="secondary" onClick={() => reload()}>
-            {tr('common.retry')}
-          </Button>
+          {typeof reload === 'function' && (
+            <Button type="button" variant="secondary" onClick={() => reload()}>
+              {tr('common.retry')}
+            </Button>
+          )}
         </div>
       </Alert>
     );
@@ -196,15 +239,95 @@ export function SavingsConfigSection({
 
   return (
     <div className="space-y-6">
-      {/* Main Rules Table Card */}
-      <div className="overflow-hidden rounded-xl border border-brand-200/80 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-brand-100 bg-brand-50/50 px-5 py-4">
+      {/* Currently Active Rule Highlight Summary */}
+      {activeConfig && (
+        <div className="overflow-hidden rounded-2xl border border-brand-200/90 bg-gradient-to-br from-white via-brand-50/30 to-emerald-50/30 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-100/80 px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-700 text-white shadow-xs">
+                <Icon name="settings" className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-brand-950">
+                    {tr('savings.accounts.activeConfig') || 'Active Savings Rules'}
+                  </h4>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-700">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    {activeConfig.year}
+                  </span>
+                </div>
+                <p className="text-xs text-brand-500">
+                  {tr('savings.configHistorySubtitle')}
+                </p>
+              </div>
+            </div>
+
+            {canConfigureRates && (
+              <Button
+                type="button"
+                onClick={openAddModal}
+                disabled={availableYears.length === 0}
+                className="shadow-xs"
+              >
+                + {tr('savings.addNewRules') || 'Add New Rules'}
+              </Button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-brand-200/70 bg-white/90 p-4 shadow-2xs transition hover:border-brand-300">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-500">
+                {tr('savings.configMonthlyPrincipal')}
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-extrabold text-brand-950">
+                {formatTaka(activeConfig.monthlyPrincipalPaisa)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.monthly')}</p>
+            </div>
+
+            <div className="rounded-xl border border-brand-200/70 bg-white/90 p-4 shadow-2xs transition hover:border-brand-300">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-500">
+                {tr('savings.configHalfYearlyPrincipal')}
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-extrabold text-brand-950">
+                {formatTaka(activeConfig.halfYearlyPrincipalPaisa)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.halfYearly')}</p>
+            </div>
+
+            <div className="rounded-xl border border-brand-200/70 bg-white/90 p-4 shadow-2xs transition hover:border-brand-300">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-500">
+                {tr('savings.configDueDay')}
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-extrabold text-brand-950">
+                {activeConfig.monthlyDueDay}
+              </p>
+              <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.dueDayHint')}</p>
+            </div>
+
+            <div className="rounded-xl border border-brand-200/70 bg-white/90 p-4 shadow-2xs transition hover:border-brand-300">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-500">
+                {tr('savings.configLateFee')}
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-extrabold text-amber-700">
+                {activeConfig.lateFeePercent}%
+              </p>
+              <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.lateFeeHint')}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rules History Table Card */}
+      <div className="overflow-hidden rounded-2xl border border-brand-200/90 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-brand-100 bg-brand-50/40 px-6 py-4">
           <div>
-            <h3 className="text-base font-bold text-brand-900">{tr('savings.configTitle')}</h3>
+            <h3 className="text-base font-bold text-brand-950">{tr('savings.configTitle')}</h3>
             <p className="mt-0.5 text-xs text-brand-500">{tr('savings.configHistorySubtitle')}</p>
           </div>
 
-          {canConfigureRates && (
+          {!activeConfig && canConfigureRates && (
             <Button
               type="button"
               onClick={openAddModal}
@@ -218,29 +341,29 @@ export function SavingsConfigSection({
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
-              <TableRow className="bg-brand-50/30">
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+              <TableRow className="border-b border-brand-200/70 bg-brand-50/50">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configYear')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configMonthlyPrincipal')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configHalfYearlyPrincipal')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configDueDay')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configLateFee')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configStatus')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configEffectiveDate')}
                 </TableCell>
-                <TableCell className="text-xs font-bold uppercase tracking-wider text-brand-600">
+                <TableCell className="py-3.5 text-[11px] font-bold uppercase tracking-wider text-brand-600">
                   {tr('savings.configDeactivatedAt')}
                 </TableCell>
               </TableRow>
@@ -248,8 +371,8 @@ export function SavingsConfigSection({
             <TableBody>
               {historyLoading ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-10 text-center">
-                    <div className="inline-flex items-center gap-2 text-xs text-brand-500">
+                  <TableCell colSpan={8} className="py-12 text-center">
+                    <div className="inline-flex items-center gap-2.5 text-xs font-medium text-brand-500">
                       <LoadingSpinner size="sm" />
                       <span>{tr('common.loading')}</span>
                     </div>
@@ -257,46 +380,60 @@ export function SavingsConfigSection({
                 </TableRow>
               ) : sortedHistory.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-10 text-center text-sm text-brand-500">
-                    {tr('common.noData') || 'No savings rules configured yet'}
+                  <TableCell colSpan={8} className="py-12 text-center">
+                    <p className="text-sm font-medium text-brand-600">
+                      {tr('common.noData') || 'No savings rules configured yet'}
+                    </p>
                   </TableCell>
                 </TableRow>
               ) : (
-                sortedHistory.map((config) => (
-                  <TableRow
-                    key={config._id}
-                    className={`transition-colors hover:bg-brand-50/40 ${
-                      config.status === 'active' ? 'bg-emerald-50/25' : ''
-                    }`}
-                  >
-                    <TableCell className="font-mono text-sm font-bold text-brand-900">
-                      {config.year}
-                    </TableCell>
-                    <TableCell className="font-mono text-sm font-medium text-brand-800">
-                      {formatTaka(config.monthlyPrincipalPaisa)}
-                    </TableCell>
-                    <TableCell className="font-mono text-sm font-medium text-brand-800">
-                      {formatTaka(config.halfYearlyPrincipalPaisa)}
-                    </TableCell>
-                    <TableCell className="font-mono text-sm text-brand-700">
-                      {config.monthlyDueDay}
-                    </TableCell>
-                    <TableCell className="font-mono text-sm text-brand-700">
-                      {config.lateFeePercent}%
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={config.status === 'active' ? 'success' : 'neutral'}>
-                        {config.status === 'active' ? tr('savings.active') : tr('savings.inactive')}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-brand-600">
-                      {config.createdAt ? formatDate(config.createdAt) : '—'}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-brand-600">
-                      {config.deactivatedAt ? formatDate(config.deactivatedAt) : '—'}
-                    </TableCell>
-                  </TableRow>
-                ))
+                sortedHistory.map((config) => {
+                  const isActive = config.status === 'active';
+                  return (
+                    <TableRow
+                      key={config._id || config.year}
+                      className={`border-b border-brand-100/80 transition-colors last:border-0 hover:bg-brand-50/50 ${
+                        isActive ? 'bg-emerald-50/35' : ''
+                      }`}
+                    >
+                      <TableCell className="py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              isActive ? 'bg-emerald-500' : 'bg-brand-300'
+                            }`}
+                          />
+                          <span className="font-mono text-sm font-bold text-brand-950">
+                            {config.year}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-sm font-semibold text-brand-900">
+                        {formatTaka(config.monthlyPrincipalPaisa)}
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-sm font-semibold text-brand-900">
+                        {formatTaka(config.halfYearlyPrincipalPaisa)}
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-sm text-brand-700">
+                        {config.monthlyDueDay}
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-sm text-brand-700">
+                        {config.lateFeePercent}%
+                      </TableCell>
+                      <TableCell className="py-3.5">
+                        <Badge variant={isActive ? 'success' : 'neutral'}>
+                          {isActive ? tr('savings.active') : tr('savings.inactive')}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-xs text-brand-600">
+                        {config.createdAt ? formatDate(config.createdAt) : '—'}
+                      </TableCell>
+                      <TableCell className="py-3.5 font-mono text-xs text-brand-600">
+                        {config.deactivatedAt ? formatDate(config.deactivatedAt) : '—'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -304,28 +441,36 @@ export function SavingsConfigSection({
       </div>
 
       {/* Add New Rules Modal */}
-      {isModalOpen && (
+      {isModalOpen && canConfigureRates && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-brand-950/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeAddModal();
+          }}
         >
-          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-brand-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-brand-100 bg-brand-50/60 px-6 py-4">
-              <div>
-                <h4 className="text-base font-bold text-brand-900">
-                  {tr('savings.addNewRules') || 'Add New Rules'}
-                </h4>
-                <p className="mt-0.5 text-xs text-brand-500">
-                  {tr('savings.addNewRulesSubtitle') ||
-                    'Create rules for a new year. Previous active rules will automatically be deactivated.'}
-                </p>
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-brand-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-brand-100 bg-gradient-to-r from-brand-50/80 to-white px-6 py-4">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-white shadow-xs">
+                  <Icon name="plus" className="h-4 w-4" />
+                </span>
+                <div>
+                  <h4 className="text-base font-bold text-brand-950">
+                    {tr('savings.addNewRules') || 'Add New Rules'}
+                  </h4>
+                  <p className="mt-0.5 text-xs text-brand-500">
+                    {tr('savings.addNewRulesSubtitle') ||
+                      'Create rules for a new year. Previous active rules will automatically be deactivated.'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={closeAddModal}
                 disabled={submitting}
-                className="rounded-lg p-1.5 text-brand-500 hover:bg-brand-100 hover:text-brand-800"
+                className="rounded-lg p-1.5 text-brand-400 transition hover:bg-brand-100 hover:text-brand-800"
                 aria-label="Close"
               >
                 ✕
@@ -333,16 +478,19 @@ export function SavingsConfigSection({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5 p-6">
-              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
-                {tr('savings.newRuleLockNotice') ||
-                  'Once saved, rules for this year cannot be modified, and previous active rules will automatically become inactive.'}
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/80 px-4 py-3 text-xs leading-relaxed text-amber-900">
+                <span className="mt-0.5 font-bold text-amber-600">!</span>
+                <span>
+                  {tr('savings.newRuleLockNotice') ||
+                    'Once saved, rules for this year cannot be modified, and previous active rules will automatically become inactive.'}
+                </span>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-2 rounded-xl border border-brand-100 bg-brand-50/40 p-3.5">
                   <label
                     htmlFor="modal-config-year"
-                    className="mb-1.5 block text-sm font-medium text-brand-800"
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-brand-700"
                   >
                     {tr('savings.configYear')}
                   </label>
@@ -409,7 +557,7 @@ export function SavingsConfigSection({
 
               {formError && (
                 <div
-                  className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700"
+                  className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
                   role="alert"
                 >
                   {formError}
@@ -436,3 +584,5 @@ export function SavingsConfigSection({
     </div>
   );
 }
+
+export default SavingsConfigSection;
