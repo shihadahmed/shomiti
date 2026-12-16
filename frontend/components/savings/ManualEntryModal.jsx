@@ -434,24 +434,7 @@ export function ManualEntryModal({
                   </label>
                 )}
 
-                {form.savingsType === 'monthly' && (
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-brand-200/80 bg-brand-50/40 p-3 transition hover:bg-brand-50">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(waiveLateFee)}
-                      onChange={(e) => onWaiveChange(e.target.checked)}
-                      className="mt-0.5 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
-                    />
-                    <span>
-                      <span className="block text-xs font-semibold text-brand-800">
-                        {tr('savings.waiveLateFee')}
-                      </span>
-                      <span className="block text-[11px] text-brand-500">
-                        {tr('savings.waiveLateFeeHint')}
-                      </span>
-                    </span>
-                  </label>
-                )}
+                {/* Manual Savings Entry: Late fee is always 0 (historical recording), no waiver checkbox needed */}
               </div>
             ) : null}
 
