@@ -35,8 +35,7 @@ import {
 } from './savings-settings.service.js';
 import { notifyMemberUser } from './notification.service.js';
 import { storePaymentSlip, PRIVATE_UPLOAD_ROOT } from '../middleware/upload.js';
-import { getAllMonthlySavingsStates } from './monthly-savings.service.js';
-import { syncMonthlyDue } from './monthly-savings.service.js';
+import { getAllMonthlySavingsStates, syncMonthlyDue } from './monthly-savings.service.js';
 
 /** Extract year from YYYY-MM or YYYY-H1/YYYY-H2 period string. */
 function periodYear(period) {
@@ -96,6 +95,12 @@ function dhakaEndOfDay(year, month, day) {
   return new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999) - DHAKA_OFFSET_MS);
 }
 
+/** Due date for a monthly period (YYYY-MM) at 23:59:59.999 Asia/Dhaka. */
+function monthlyDueDate(period, dueDay = BUSINESS_RULES.MONTHLY_DUE_DAY) {
+  const [year, month] = String(period).split('-').map(Number);
+  return dhakaEndOfDay(year, month, dueDay);
+}
+
 /**
  * In-memory automation state. `cooldowns` rate-limits lazy evaluation per
  * process, the lock maps de-duplicate concurrent work so several page loads
@@ -142,6 +147,23 @@ export function currentMonthlyPeriod(date = new Date()) {
   const year = Number(get('year'));
   const month = Number(get('month'));
   return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/** Convert a Date into YYYY-MM period string in Asia/Dhaka. */
+function periodOf(date = new Date()) {
+  return currentMonthlyPeriod(date);
+}
+
+/** List all YYYY-MM periods inclusively from startPeriod to endPeriod. */
+function listMonthlyPeriods(startPeriod, endPeriod) {
+  if (!startPeriod || !endPeriod || startPeriod > endPeriod) return [];
+  const result = [];
+  let cursor = startPeriod;
+  while (cursor <= endPeriod) {
+    result.push(cursor);
+    cursor = shiftPeriod(cursor, 1);
+  }
+  return result;
 }
 
 /** Get current half-yearly period in YYYY-H1 or YYYY-H2 format (Asia/Dhaka). */
@@ -497,7 +519,13 @@ export async function generateDuesForPeriod(
 }
 
 /** Pay a SavingsDue - MUST pay full amount (principal + late fee) */
-export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey, paidAt } = {}) {
+export async function paySavingsDue(
+  dueId,
+  payload,
+  actor,
+  req,
+  { idempotencyKey, paidAt, allowPaidOverride = false, isManualEntry = false } = {},
+) {
   if (idempotencyKey) {
     const existing = await Payment.findOne({ idempotencyKey });
     if (existing) {
@@ -514,25 +542,29 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
     throw ApiError.forbidden('You can only pay your own savings dues.', 'DUE_NOT_OWNED');
   }
   assertMemberMayPay(due, actor);
-  if (due.status === SAVINGS_DUE_STATUS.PAID) {
+
+  // Allow creating correction entries for paid/cancelled dues if allowPaidOverride is true
+  // (only staff with savings.manual_entry_all permission can do this)
+  if (due.status === SAVINGS_DUE_STATUS.PAID && !allowPaidOverride) {
     throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
   }
-  if (due.status === SAVINGS_DUE_STATUS.CANCELLED) {
+  if (due.status === SAVINGS_DUE_STATUS.CANCELLED && !allowPaidOverride) {
     throw ApiError.conflict('This due has been cancelled.', 'DUE_CANCELLED');
   }
 
-  // Recalculate the late fee if the due date has already passed, keeping the
-  // percentage that was captured when the due was generated.
-  if (due.lateFeeWaived !== true && due.status === SAVINGS_DUE_STATUS.DUE && new Date() > due.dueDate) {
-    let lateFeePercent = due.lateFeePercent;
-    if (lateFeePercent === undefined || lateFeePercent === null) {
-      lateFeePercent = settingsRules(await getSavingsSettings()).lateFeePercent;
+  // For manual entries, late fee is always 0, skip recalculation
+  if (!isManualEntry) {
+    if (due.lateFeeWaived !== true && due.status === SAVINGS_DUE_STATUS.DUE && new Date() > due.dueDate) {
+      let lateFeePercent = due.lateFeePercent;
+      if (lateFeePercent === undefined || lateFeePercent === null) {
+        lateFeePercent = settingsRules(await getSavingsSettings()).lateFeePercent;
+      }
+      due.lateFeePercent = lateFeePercent;
+      due.lateFeePaisa = calculateLateFee(due.principalPaisa, lateFeePercent);
+      due.totalDuePaisa = due.principalPaisa + due.lateFeePaisa;
+      due.status = SAVINGS_DUE_STATUS.OVERDUE;
+      await due.save();
     }
-    due.lateFeePercent = lateFeePercent;
-    due.lateFeePaisa = calculateLateFee(due.principalPaisa, lateFeePercent);
-    due.totalDuePaisa = due.principalPaisa + due.lateFeePaisa;
-    due.status = SAVINGS_DUE_STATUS.OVERDUE;
-    await due.save();
   }
 
   // Enforce full payment (no partial payments)
@@ -549,11 +581,44 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
   const member = await Member.findById(due.member);
   if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
 
-  const account = await SavingsAccount.findOne({ member: member._id, status: 'active' }).sort({ createdAt: 1 });
+  // Find or create active SavingsAccount & default MemberSavingsAccount automatically
+  let account = await SavingsAccount.findOne({ member: member._id, status: 'active' }).sort({ createdAt: 1 });
+  if (!account) {
+    let memberSavingsAccount = await MemberSavingsAccount.findOne({
+      member: member._id,
+      status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+    }).sort({ accountNumber: 1 });
+
+    if (!memberSavingsAccount) {
+      [memberSavingsAccount] = await MemberSavingsAccount.create([
+        {
+          member: member._id,
+          accountNumber: 1,
+          startPeriod: periodOf(member.joinDate || member.createdAt || new Date()),
+          status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+          approvedBy: actor._id,
+          approvedAt: new Date(),
+        },
+      ]);
+    }
+
+    const accountNo = await nextDocNo('SAV', 'savings-account', { date: new Date() });
+    [account] = await SavingsAccount.create([
+      {
+        accountNo,
+        member: member._id,
+        balancePaisa: 0,
+        status: 'active',
+        savingsAccount: memberSavingsAccount._id,
+        createdBy: actor._id,
+      },
+    ]);
+  }
   if (!account) throw ApiError.notFound('No active savings account for this member.', 'ACCOUNT_NOT_FOUND');
 
   const method = payload.method;
-  const needsOfflineVerification = method === 'cash' || method === 'bank_transfer';
+  // Manual entries: instant confirmation, no offline verification needed
+  const needsOfflineVerification = isManualEntry ? false : (method === 'cash' || method === 'bank_transfer');
   const slip = payload.slipFile
     ? await storePaymentSlip(payload.slipFile, { memberId: due.member })
     : null;
@@ -571,6 +636,14 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
       const paymentNo = await nextDocNo('PAY', 'payment', { date: nowInDhaka() });
       const receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
 
+      // For correction entries (already paid dues), mark as correction
+      const isCorrection =
+        allowPaidOverride &&
+        (due.status === SAVINGS_DUE_STATUS.PAID || due.status === SAVINGS_DUE_STATUS.CANCELLED);
+      const paymentNote = isCorrection
+        ? (payload.note ? `CORRECTION: ${payload.note}` : 'Correction entry for already paid month')
+        : payload.note;
+
       const [payment] = await Payment.create(
         [
           {
@@ -583,7 +656,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
             providerRef: payload.providerRef,
             senderNumber: payload.senderNumber,
             bankName: payload.bankName,
-            note: payload.note,
+            note: paymentNote,
             slipUrl: slip?.url,
             slipPublicId: slip?.publicId || undefined,
             slipMimeType: slip?.mimeType || undefined,
@@ -592,6 +665,7 @@ export async function paySavingsDue(dueId, payload, actor, req, { idempotencyKey
             paidAt: needsOfflineVerification ? (paidAt || undefined) : businessDate,
             confirmedBy: needsOfflineVerification ? undefined : actor._id,
             confirmedAt: needsOfflineVerification ? undefined : nowInDhaka(),
+            isCorrection,
           },
         ],
         { session },
@@ -990,11 +1064,24 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
 
 /**
  * Manual savings entry for any member (staff with savings.manual_entry_all permission).
- * Creates or finds the due, then processes payment through the standard pipeline.
- * Enforces: no duplicate paid/pending dues, audit logging with performedBy/targetMember.
+ * Creates or finds the due with zero late fee, then processes payment through the standard pipeline.
  */
 export async function createManualSavingsEntry(payload, actor, req, { idempotencyKey, accountId } = {}) {
-  const { memberId, savingsType, period, amount, method, paidAt, providerRef, senderNumber, bankName, note, isCustomAmount, waiveLateFee } = payload;
+  const {
+    memberId,
+    savingsType,
+    period,
+    amount,
+    method,
+    paidAt,
+    providerRef,
+    senderNumber,
+    bankName,
+    note,
+    isCustomAmount,
+    waiveLateFee,
+    allowPaidOverride,
+  } = payload;
 
   // Parse and validate payment date
   const parsedPaidAt = paidAt ? parseDhakaDateInput(paidAt) : null;
@@ -1009,7 +1096,6 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
 
   // Validate accountId if provided
   if (accountId) {
-    const MemberSavingsAccount = (await import('../models/MemberSavingsAccount.js')).default;
     const account = await MemberSavingsAccount.findById(accountId);
     if (!account || String(account.member) !== memberId) {
       throw ApiError.badRequest('Invalid savings account for this member.', 'INVALID_ACCOUNT');
@@ -1019,57 +1105,29 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     }
   }
 
-  // Branch on savings type: monthly uses syncMonthlyDue + waiver logic;
-  // non-monthly uses the existing find/create flow.
+  // Branch on savings type: monthly uses syncMonthlyDue with zero late fee;
+  // non-monthly uses the find/create flow with zero late fee.
   let due;
   if (savingsType === SAVINGS_TYPES.MONTHLY) {
     if (parsedPaidAt && dhakaCalendarDate(parsedPaidAt).slice(0, 7) < period) {
       throw ApiError.badRequest('Payment date cannot be before the savings month.', 'INVALID_PAYMENT_DATE');
     }
-    due = await syncMonthlyDue(memberId, period, actor, req, { accountId });
-    if (waiveLateFee) {
-      if (!(actor?.permissions || []).includes('savings.manual_entry_all')) {
-        throw ApiError.forbidden('Waiving a late fee requires manual entry permission.', 'WAIVER_NOT_ALLOWED');
-      }
-      if (due.lateFeePaisa > 0) {
-        const waivedPaisa = due.lateFeePaisa;
-        due.lateFeePaisa = 0;
-        due.totalDuePaisa = due.principalPaisa;
-        due.lateFeeWaived = true;
-        due.lateFeeWaivedPaisa = waivedPaisa;
-        due.lateFeeWaivedBy = actor._id;
-        due.lateFeeWaivedAt = new Date();
-        await due.save();
-        await writeAudit({
-          actor: actor._id,
-          action: 'savings.late_fee_waived',
-          entityType: 'SavingsDue',
-          entityId: due._id,
-          after: {
-            member: String(due.member),
-            period: due.period,
-            dueNo: due.dueNo,
-            lateFeeWaivedPaisa: waivedPaisa,
-            lateFeePercent: due.lateFeePercent,
-            waivedBy: actor._id,
-          },
-          req,
-        });
-      }
-    }
+    // Manual entries ALWAYS have zero late fee
+    due = await syncMonthlyDue(memberId, period, actor, req, {
+      accountId,
+      allowPaidOverride,
+      isManualEntry: true,
+    });
   } else {
     if (waiveLateFee) {
       throw ApiError.badRequest('Late fees can only be waived on monthly savings.', 'WAIVER_NOT_ALLOWED');
     }
-    // Check for existing due for this member/type/period
     due = await SavingsDue.findOne({ member: memberId, savingsType, period });
 
     if (due) {
-      // Block if already paid
-      if (due.status === SAVINGS_DUE_STATUS.PAID) {
+      if (due.status === SAVINGS_DUE_STATUS.PAID && !allowPaidOverride) {
         throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
       }
-      // Block if there's a pending payment
       if (due.status === SAVINGS_DUE_STATUS.DUE || due.status === SAVINGS_DUE_STATUS.OVERDUE) {
         const existingPayment = await Payment.findOne({ savingsDue: due._id, status: PAYMENT_STATUS.PENDING });
         if (existingPayment) {
@@ -1079,21 +1137,18 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     }
 
     if (!due) {
-      // Use year-matched config for the period's year
       const targetYear = periodYear(period);
       const rules = settingsRules(await getSavingsSettings(targetYear));
       const principalPaisa = isCustomAmount ? toPaisa(amount) : getPrincipalForType(savingsType, rules);
 
-      // For custom amount (one-time), use the provided amount as principal
-      // For fixed types (monthly/half-yearly), use configured principal
       const effectivePrincipalPaisa = (savingsType === SAVINGS_TYPES.ONE_TIME || isCustomAmount)
         ? toPaisa(amount)
         : principalPaisa;
 
       const dueDate = calculateDueDate(savingsType, period, paidAt ? new Date(paidAt) : new Date(), rules);
-      const isPastDue = new Date() > dueDate;
+      // Manual entries ALWAYS have zero late fee
+      const lateFeePaisa = 0;
       const lateFeePercent = rules.lateFeePercent;
-      const lateFeePaisa = isPastDue ? calculateLateFee(effectivePrincipalPaisa, lateFeePercent) : 0;
       const totalDuePaisa = effectivePrincipalPaisa + lateFeePaisa;
 
       const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
@@ -1109,7 +1164,7 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
         lateFeePercent,
         totalDuePaisa,
         dueDate,
-        status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+        status: SAVINGS_DUE_STATUS.DUE,
         createdBy: actor._id,
       }]);
 
@@ -1124,14 +1179,13 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     }
   }
 
-  // Process payment through standard pipeline
-  // For manual entry, we use the total due amount (principal + late fee)
+  // Process payment through standard pipeline (principal only, late fee is always 0)
   const paymentAmount = due.totalDuePaisa;
 
   const result = await paySavingsDue(
     due._id,
     {
-      amount: paymentAmount / 100, // convert to taka for paySavingsDue which uses toPaisa
+      amount: paymentAmount / 100,
       method,
       providerRef,
       senderNumber,
@@ -1140,7 +1194,7 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     },
     actor,
     req,
-    { idempotencyKey, paidAt: parsedPaidAt || undefined },
+    { idempotencyKey, paidAt: parsedPaidAt || undefined, allowPaidOverride, isManualEntry: true },
   );
 
   // Enhance audit log with manual entry specifics
@@ -1160,6 +1214,7 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
         manualEntry: true,
         paidAt: paidAt || null,
         waiveLateFee: Boolean(waiveLateFee),
+        allowPaidOverride: Boolean(allowPaidOverride),
         lateFeeWaivedPaisa: due.lateFeeWaived ? due.lateFeeWaivedPaisa : 0,
         period: due.period,
       },
@@ -1172,19 +1227,14 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
 
 /**
  * Manual half-yearly savings entry for any member (staff with savings.manual_entry_all permission).
- * Creates or finds the due, then processes payment through the standard pipeline.
- * Enforces: no duplicate paid/pending dues, audit logging with performedBy/targetMember.
- * Supports late fee waiver for historical entries.
  */
 export async function createManualHalfYearlyEntry(payload, actor, req, { idempotencyKey, accountId } = {}) {
-  const { memberId, period, amount, method, paidAt, providerRef, senderNumber, bankName, note, waiveLateFee } = payload;
+  const { memberId, period, method, paidAt, providerRef, senderNumber, bankName, note, waiveLateFee } = payload;
 
-  // Validate period format
   if (!/^\d{4}-H[12]$/.test(period)) {
     throw ApiError.badRequest('Half-yearly period must use YYYY-H1 or YYYY-H2 format.', 'INVALID_PERIOD');
   }
 
-  // Parse and validate payment date
   const parsedPaidAt = paidAt ? parseDhakaDateInput(paidAt) : null;
   if (parsedPaidAt) {
     const today = dhakaCalendarDate(new Date());
@@ -1194,9 +1244,7 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     }
   }
 
-  // Validate accountId if provided
   if (accountId) {
-    const MemberSavingsAccount = (await import('../models/MemberSavingsAccount.js')).default;
     const account = await MemberSavingsAccount.findById(accountId);
     if (!account || String(account.member) !== memberId) {
       throw ApiError.badRequest('Invalid savings account for this member.', 'INVALID_ACCOUNT');
@@ -1206,14 +1254,13 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     }
   }
 
-  // Check for existing due
-  let due = await SavingsDue.findOne({ 
-    member: memberId, 
-    savingsType: SAVINGS_TYPES.HALF_YEARLY, 
+  let due = await SavingsDue.findOne({
+    member: memberId,
+    savingsType: SAVINGS_TYPES.HALF_YEARLY,
     period,
-    savingsAccount: accountId || { $exists: false }
+    savingsAccount: accountId || { $exists: false },
   });
-  
+
   if (due) {
     if (due.status === SAVINGS_DUE_STATUS.PAID) {
       throw ApiError.conflict('This due has already been paid.', 'DUE_ALREADY_PAID');
@@ -1225,16 +1272,13 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
   }
 
   if (!due) {
-    // Use year-matched config for the period's year
     const targetYear = periodYear(period);
     const rules = settingsRules(await getSavingsSettings(targetYear));
     const principalPaisa = getPrincipalForType(SAVINGS_TYPES.HALF_YEARLY, rules);
-    
-    // Calculate due date for this half-yearly cycle (Jun 30 or Dec 31)
+
     const dueDate = calculateDueDate(SAVINGS_TYPES.HALF_YEARLY, period, parsedPaidAt || new Date(), rules);
-    const isPastDue = new Date() > dueDate;
     const lateFeePercent = rules.lateFeePercent;
-    const lateFeePaisa = isPastDue ? calculateLateFee(principalPaisa, lateFeePercent) : 0;
+    const lateFeePaisa = 0; // Manual entries have zero late fee
     const totalDuePaisa = principalPaisa + lateFeePaisa;
 
     const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
@@ -1250,14 +1294,13 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
       lateFeePercent,
       totalDuePaisa,
       dueDate,
-      status: isPastDue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+      status: SAVINGS_DUE_STATUS.DUE,
       createdBy: actor._id,
     }]);
 
     await writeAudit({ actor: actor._id, action: 'savings_due.created', entityType: 'SavingsDue', entityId: due._id, after: due, req });
   }
 
-  // Waive late fee if requested
   if (waiveLateFee) {
     if (!(actor?.permissions || []).includes('savings.manual_entry_all')) {
       throw ApiError.forbidden('Waiving a late fee requires manual entry permission.', 'WAIVER_NOT_ALLOWED');
@@ -1282,12 +1325,11 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     }
   }
 
-  // Process payment through standard pipeline
   const paymentAmount = due.totalDuePaisa;
   const result = await paySavingsDue(
     due._id,
     {
-      amount: paymentAmount / 100, // convert to taka for paySavingsDue which uses toPaisa
+      amount: paymentAmount / 100,
       method,
       providerRef,
       senderNumber,
@@ -1296,10 +1338,9 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     },
     actor,
     req,
-    { idempotencyKey, paidAt: parsedPaidAt || undefined },
+    { idempotencyKey, paidAt: parsedPaidAt || undefined, isManualEntry: true },
   );
 
-  // Enhanced audit log with manual entry specifics
   if (result.payment) {
     await writeAudit({
       actor: actor._id,
@@ -1360,7 +1401,6 @@ export async function getPaymentSlipFile(id, actor) {
 }
 
 export async function listDues(query = {}) {
-  // Cooldown-gated safety net; controllers normally run the lazy pass first.
   await refreshOverdueDuesIfNeeded();
   const { page, limit, skip } = getPagination(query);
   const filter = {};
@@ -1471,46 +1511,62 @@ export async function listAccounts(memberId) {
 /** Member savings dashboard: accounts, balances, dues summary, recent transactions */
 export async function getMemberSavingsDashboard(memberId) {
   assertObjectId(memberId, 'member');
-  
+
   const schemeService = await import('./scheme.service.js');
   const monthlyAccounts = await getAllMonthlySavingsStates(memberId);
 
   const [accounts, duesSummary, recentTransactions, schemes] = await Promise.all([
     SavingsAccount.find({ member: memberId, status: 'active' }).sort({ createdAt: 1 }),
     SavingsDue.aggregate([
-      { $match: { member: new mongoose.Types.ObjectId(memberId), status: { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] }, savingsType: { $ne: 'monthly' } } },
+      {
+        $match: {
+          member: new mongoose.Types.ObjectId(memberId),
+          status: { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
+          savingsType: { $ne: 'monthly' },
+        },
+      },
       { $group: { _id: '$status', count: { $sum: 1 }, total: { $sum: '$totalDuePaisa' } } },
     ]),
-    SavingsTransaction.find({ member: memberId }).sort({ createdAt: -1 }).limit(5).populate('savingsDue', 'dueNo period').populate('account', 'accountNo').populate('payment', 'paymentNo receiptNo status'),
+    SavingsTransaction.find({ member: memberId })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .populate('savingsDue', 'dueNo period')
+      .populate('account', 'accountNo')
+      .populate('payment', 'paymentNo receiptNo status'),
     schemeService.getMemberSchemes(memberId),
   ]);
 
   const totalBalance = accounts.reduce((sum, a) => sum + (a.balancePaisa || 0), 0);
-  const dueCount = duesSummary.find(d => d._id === SAVINGS_DUE_STATUS.DUE)?.count || 0;
-  const overdueCount = duesSummary.find(d => d._id === SAVINGS_DUE_STATUS.OVERDUE)?.count || 0;
-  const dueTotal = (duesSummary.find(d => d._id === SAVINGS_DUE_STATUS.DUE)?.total || 0) + (duesSummary.find(d => d._id === SAVINGS_DUE_STATUS.OVERDUE)?.total || 0);
+  const dueCount = duesSummary.find((d) => d._id === SAVINGS_DUE_STATUS.DUE)?.count || 0;
+  const overdueCount = duesSummary.find((d) => d._id === SAVINGS_DUE_STATUS.OVERDUE)?.count || 0;
+  const dueTotal =
+    (duesSummary.find((d) => d._id === SAVINGS_DUE_STATUS.DUE)?.total || 0) +
+    (duesSummary.find((d) => d._id === SAVINGS_DUE_STATUS.OVERDUE)?.total || 0);
 
-  // Merge with computed monthly obligations from all accounts
-  const monthlySummary = monthlyAccounts.reduce((acc, account) => {
-    acc.dueCount += account.summary.dueCount || 0;
-    acc.overdueCount += account.summary.overdueCount || 0;
-    acc.totalPaisa += account.summary.totalPaisa || 0;
-    return acc;
-  }, { dueCount: 0, overdueCount: 0, totalPaisa: 0 });
+  const monthlySummary = monthlyAccounts.reduce(
+    (acc, account) => {
+      acc.dueCount += account.summary.dueCount || 0;
+      acc.overdueCount += account.summary.overdueCount || 0;
+      acc.totalPaisa += account.summary.totalPaisa || 0;
+      return acc;
+    },
+    { dueCount: 0, overdueCount: 0, totalPaisa: 0 },
+  );
 
   const mergedDueCount = dueCount + monthlySummary.dueCount;
   const mergedOverdueCount = overdueCount + monthlySummary.overdueCount;
   const mergedTotalDueCount = mergedDueCount + mergedOverdueCount;
   const mergedTotalDuePaisa = dueTotal + monthlySummary.totalPaisa;
 
-  // Also fetch member savings accounts for the dashboard
   const memberSavingsAccounts = await MemberSavingsAccount.find({
     member: memberId,
     status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
-  }).sort({ accountNumber: 1 }).lean();
+  })
+    .sort({ accountNumber: 1 })
+    .lean();
 
   return {
-    accounts: accounts.map(a => ({
+    accounts: accounts.map((a) => ({
       _id: a._id,
       accountNo: a.accountNo,
       type: a.type,
@@ -1525,9 +1581,9 @@ export async function getMemberSavingsDashboard(memberId) {
       totalDueCount: mergedTotalDueCount,
       totalDuePaisa: mergedTotalDuePaisa,
     },
-    monthly: monthlyAccounts, // Now an array of account states
-    monthlySummary, // Aggregated summary across all accounts
-    recentTransactions: recentTransactions.map(t => ({
+    monthly: monthlyAccounts,
+    monthlySummary,
+    recentTransactions: recentTransactions.map((t) => ({
       _id: t._id,
       txnNo: t.txnNo,
       type: t.type,
@@ -1542,14 +1598,14 @@ export async function getMemberSavingsDashboard(memberId) {
       savingsDue: t.savingsDue,
       account: t.account,
     })),
-    enrolledSchemes: schemes.map(s => ({
+    enrolledSchemes: schemes.map((s) => ({
       _id: s._id,
       name: s.name,
       type: s.type,
       interestRate: s.interestRate,
       startDate: s.startDate,
     })),
-    savingsAccounts: memberSavingsAccounts.map(a => ({
+    savingsAccounts: memberSavingsAccounts.map((a) => ({
       _id: a._id,
       accountNumber: a.accountNumber,
       startPeriod: a.startPeriod,
@@ -1560,22 +1616,25 @@ export async function getMemberSavingsDashboard(memberId) {
 
 /**
  * Get historical member dues for all active members from a start period.
- * Used by the Settings → Savings & Payment Rules tab to show unpaid months.
- * Now considers each member's active savings accounts.
  */
 export async function getHistoricalMemberDues(query = {}) {
-  const { page = 1, limit = 20, search = '', period: filterPeriod = null, startPeriod: overrideStartPeriod = null } = query;
+  const {
+    page = 1,
+    limit = 20,
+    search = '',
+    period: filterPeriod = null,
+    startPeriod: overrideStartPeriod = null,
+    includePaid = false,
+  } = query;
   const skip = (page - 1) * limit;
 
   const settings = await getSavingsSettings();
   const rules = settingsRules(settings);
   const currentPeriod = periodOf(new Date());
 
-  // Determine effective start period: override from query, or from settings, or default to current period
   let effectiveStartPeriod = overrideStartPeriod || rules.savingsStartPeriod || currentPeriod;
   if (effectiveStartPeriod > currentPeriod) effectiveStartPeriod = currentPeriod;
 
-  // Build member search filter
   const memberFilter = { status: MEMBER_STATUS.ACTIVE };
   if (search) {
     const escaped = escapeRegex(search);
@@ -1587,10 +1646,6 @@ export async function getHistoricalMemberDues(query = {}) {
     ];
   }
 
-  // Get total count of matching members
-  const totalMembers = await Member.countDocuments(memberFilter);
-
-  // Get paginated members
   const members = await Member.find(memberFilter)
     .select('fullName fullNameBn code phone joinDate createdAt')
     .sort({ code: 1 })
@@ -1598,14 +1653,14 @@ export async function getHistoricalMemberDues(query = {}) {
     .limit(limit)
     .lean();
 
-  // Get active savings accounts for these members
-  const memberIds = members.map(m => m._id);
+  const memberIds = members.map((m) => m._id);
   const savingsAccounts = await MemberSavingsAccount.find({
     member: { $in: memberIds },
     status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
-  }).sort({ member: 1, accountNumber: 1 }).lean();
+  })
+    .sort({ member: 1, accountNumber: 1 })
+    .lean();
 
-  // Group accounts by member
   const accountsByMember = new Map();
   for (const account of savingsAccounts) {
     const memberIdStr = String(account.member);
@@ -1615,16 +1670,14 @@ export async function getHistoricalMemberDues(query = {}) {
     accountsByMember.get(memberIdStr).push(account);
   }
 
-  // Get all monthly due rows for these members (now includes savingsAccount)
   const dueRows = await SavingsDue.find({
     member: { $in: memberIds },
     savingsType: SAVINGS_TYPES.MONTHLY,
   })
-    .select('member savingsAccount period status dueNo lateFeeWaived lateFeeWaivedPaisa')
+    .select('member savingsAccount period status dueNo principalPaisa lateFeePaisa lateFeeWaived lateFeeWaivedPaisa')
     .lean();
 
-  // Get pending payments for these due rows
-  const dueIds = dueRows.map(row => row._id);
+  const dueIds = dueRows.map((row) => row._id);
   const pendingPayments = dueIds.length
     ? await Payment.find({
         savingsDue: { $in: dueIds },
@@ -1642,7 +1695,6 @@ export async function getHistoricalMemberDues(query = {}) {
     });
   }
 
-  // Build historical dues for each member
   const results = [];
   const principalPaisa = Number(rules.monthlyPrincipalPaisa || 0);
   const lateFeePercent = Number(rules.lateFeePercent || 0);
@@ -1653,15 +1705,20 @@ export async function getHistoricalMemberDues(query = {}) {
     const memberIdStr = String(member._id);
     const memberAccounts = accountsByMember.get(memberIdStr) || [];
 
-    // If member has no approved accounts, use default logic (for backward compatibility)
-    const accountsToProcess = memberAccounts.length > 0 ? memberAccounts : [{
-      _id: null,
-      accountNumber: 1,
-      startPeriod: periodOf(member.joinDate || member.createdAt || now),
-    }];
+    const accountsToProcess =
+      memberAccounts.length > 0
+        ? memberAccounts
+        : [
+            {
+              _id: null,
+              accountNumber: 1,
+              startPeriod: periodOf(member.joinDate || member.createdAt || now),
+            },
+          ];
 
     for (const account of accountsToProcess) {
-      const accountStartPeriod = account.startPeriod || periodOf(member.joinDate || member.createdAt || now);
+      const accountStartPeriod =
+        account.startPeriod || periodOf(member.joinDate || member.createdAt || now);
       let memberStartPeriod = accountStartPeriod;
       if (effectiveStartPeriod && accountStartPeriod < effectiveStartPeriod) {
         memberStartPeriod = accountStartPeriod;
@@ -1673,33 +1730,53 @@ export async function getHistoricalMemberDues(query = {}) {
       const periods = listMonthlyPeriods(memberStartPeriod, currentPeriod);
       const dueByPeriod = new Map();
       for (const row of dueRows) {
-        if (String(row.member) === memberIdStr && row.period && String(row.savingsAccount) === String(account._id || '')) {
+        if (
+          String(row.member) === memberIdStr &&
+          row.period &&
+          String(row.savingsAccount || '') === String(account._id || '')
+        ) {
           dueByPeriod.set(row.period, row);
         }
       }
 
-      const unpaidMonths = [];
+      const allMonths = [];
       for (const period of periods) {
-        // If filterPeriod is specified, only include that period
         if (filterPeriod && period !== filterPeriod) continue;
 
         const dueRow = dueByPeriod.get(period) || null;
-        if (dueRow?.status === SAVINGS_DUE_STATUS.PAID || dueRow?.status === SAVINGS_DUE_STATUS.CANCELLED) continue;
+
+        if (
+          !includePaid &&
+          (dueRow?.status === SAVINGS_DUE_STATUS.PAID ||
+            dueRow?.status === SAVINGS_DUE_STATUS.CANCELLED)
+        ) {
+          continue;
+        }
 
         const dueDate = monthlyDueDate(period, dueDay);
         const isOverdue = now > dueDate;
         const waived = dueRow?.lateFeeWaived === true;
-        const lateFeePaisa = isOverdue && !waived
-          ? Math.round(principalPaisa * lateFeePercent / 100)
-          : 0;
 
-        unpaidMonths.push({
+        let status = isOverdue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE;
+        let lateFeePaisa =
+          isOverdue && !waived ? Math.round((principalPaisa * lateFeePercent) / 100) : 0;
+
+        if (dueRow) {
+          status = dueRow.status;
+          if (status === SAVINGS_DUE_STATUS.PAID) {
+            lateFeePaisa = Number(dueRow.lateFeePaisa || 0);
+          } else if (status === SAVINGS_DUE_STATUS.CANCELLED) {
+            lateFeePaisa = 0;
+          }
+        }
+
+        allMonths.push({
           period,
-          principalPaisa,
+          principalPaisa: dueRow?.principalPaisa || principalPaisa,
           lateFeePaisa,
-          totalPaisa: principalPaisa + lateFeePaisa,
+          totalPaisa: (dueRow?.principalPaisa || principalPaisa) + lateFeePaisa,
           dueDate,
-          status: isOverdue ? SAVINGS_DUE_STATUS.OVERDUE : SAVINGS_DUE_STATUS.DUE,
+          status,
           isCurrentPeriod: period === currentPeriod,
           dueId: dueRow?._id ? String(dueRow._id) : null,
           dueNo: dueRow?.dueNo || null,
@@ -1708,14 +1785,18 @@ export async function getHistoricalMemberDues(query = {}) {
           pendingPayment: dueRow?._id ? pendingByDueId.get(String(dueRow._id)) || null : null,
           accountNumber: account.accountNumber,
           accountId: account._id ? String(account._id) : null,
+          isPaid: status === SAVINGS_DUE_STATUS.PAID,
+          isCancelled: status === SAVINGS_DUE_STATUS.CANCELLED,
         });
       }
 
-      if (unpaidMonths.length === 0) continue; // Skip if no unpaid months for this account
+      if (allMonths.length === 0) continue;
 
-      const overdue = unpaidMonths.filter(m => m.status === SAVINGS_DUE_STATUS.OVERDUE);
-      const notOverdue = unpaidMonths.filter(m => m.status !== SAVINGS_DUE_STATUS.OVERDUE);
-      const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
+      const overdue = allMonths.filter((m) => m.status === SAVINGS_DUE_STATUS.OVERDUE);
+      const due = allMonths.filter((m) => m.status === SAVINGS_DUE_STATUS.DUE);
+      const paid = allMonths.filter((m) => m.status === SAVINGS_DUE_STATUS.PAID);
+      const cancelled = allMonths.filter((m) => m.status === SAVINGS_DUE_STATUS.CANCELLED);
+      const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] || 0), 0);
 
       results.push({
         member: {
@@ -1731,16 +1812,20 @@ export async function getHistoricalMemberDues(query = {}) {
           accountId: account._id ? String(account._id) : null,
           startPeriod: account.startPeriod,
         },
-        unpaidMonths,
+        unpaidMonths: allMonths,
         summary: {
-          unpaidCount: unpaidMonths.length,
-          dueCount: notOverdue.length,
+          unpaidCount: allMonths.filter(
+            (m) => m.status !== SAVINGS_DUE_STATUS.PAID && m.status !== SAVINGS_DUE_STATUS.CANCELLED,
+          ).length,
+          dueCount: due.length,
           overdueCount: overdue.length,
-          pendingCount: unpaidMonths.filter(m => m.pendingPayment).length,
-          principalPaisa: sum(unpaidMonths, 'principalPaisa'),
-          lateFeePaisa: sum(unpaidMonths, 'lateFeePaisa'),
-          totalPaisa: sum(unpaidMonths, 'totalPaisa'),
-          dueTotalPaisa: sum(notOverdue, 'totalPaisa'),
+          paidCount: paid.length,
+          cancelledCount: cancelled.length,
+          pendingCount: allMonths.filter((m) => m.pendingPayment).length,
+          principalPaisa: sum(allMonths, 'principalPaisa'),
+          lateFeePaisa: sum(allMonths, 'lateFeePaisa'),
+          totalPaisa: sum(allMonths, 'totalPaisa'),
+          dueTotalPaisa: sum(due, 'totalPaisa'),
           overdueTotalPaisa: sum(overdue, 'totalPaisa'),
         },
       });
@@ -1750,7 +1835,7 @@ export async function getHistoricalMemberDues(query = {}) {
   return {
     items: results,
     meta: {
-      total: results.length, // Note: this is filtered count, not total members
+      total: results.length,
       page,
       limit,
       pages: Math.ceil(results.length / limit) || 1,
@@ -1771,7 +1856,7 @@ export async function getMemberStatement(memberId, query = {}) {
   const { page, limit, skip } = getPagination(query);
 
   const filter = { member: memberId };
-  
+
   if (query.type) filter.type = query.type;
   if (query.account) filter.account = query.account;
   if (query.from || query.to) {
@@ -1784,7 +1869,6 @@ export async function getMemberStatement(memberId, query = {}) {
     }
   }
 
-  // Get transactions with pagination
   const [items, total] = await Promise.all([
     SavingsTransaction.find(filter)
       .sort({ createdAt: -1 })
@@ -1797,56 +1881,49 @@ export async function getMemberStatement(memberId, query = {}) {
     SavingsTransaction.countDocuments(filter),
   ]);
 
-  // Calculate summary for the filtered period
   const summaryAgg = await SavingsTransaction.aggregate([
     { $match: filter },
-    { $group: {
-      _id: null,
-      totalCredit: { 
-        $sum: { 
-          $cond: [
-            { $in: ['$type', ['deposit', 'interest']] }, 
-            '$amountPaisa', 
-            0
-          ] 
-        } 
+    {
+      $group: {
+        _id: null,
+        totalCredit: {
+          $sum: {
+            $cond: [{ $in: ['$type', ['deposit', 'interest']] }, '$amountPaisa', 0],
+          },
+        },
+        totalDebit: {
+          $sum: {
+            $cond: [{ $in: ['$type', ['withdrawal', 'fee']] }, '$amountPaisa', 0],
+          },
+        },
+        balance: {
+          $sum: {
+            $switch: {
+              branches: [
+                { case: { $eq: ['$type', 'deposit'] }, then: '$amountPaisa' },
+                { case: { $eq: ['$type', 'withdrawal'] }, then: { $multiply: ['$amountPaisa', -1] } },
+                { case: { $eq: ['$type', 'interest'] }, then: '$amountPaisa' },
+                { case: { $eq: ['$type', 'fee'] }, then: { $multiply: ['$amountPaisa', -1] } },
+                { case: { $eq: ['$type', 'adjustment'] }, then: '$amountPaisa' },
+              ],
+              default: 0,
+            },
+          },
+        },
       },
-      totalDebit: { 
-        $sum: { 
-          $cond: [
-            { $in: ['$type', ['withdrawal', 'fee']] }, 
-            '$amountPaisa', 
-            0
-          ] 
-        } 
-      },
-      balance: { 
-        $sum: {
-          $switch: {
-            branches: [
-              { case: { $eq: ['$type', 'deposit'] }, then: '$amountPaisa' },
-              { case: { $eq: ['$type', 'withdrawal'] }, then: { $multiply: ['$amountPaisa', -1] } },
-              { case: { $eq: ['$type', 'interest'] }, then: '$amountPaisa' },
-              { case: { $eq: ['$type', 'fee'] }, then: { $multiply: ['$amountPaisa', -1] } },
-              { case: { $eq: ['$type', 'adjustment'] }, then: '$amountPaisa' },
-            ],
-            default: 0
-          }
-        }
-      },
-    } },
+    },
   ]);
 
   const summary = summaryAgg[0] || { totalCredit: 0, totalDebit: 0, balance: 0 };
 
-  return { 
-    items, 
+  return {
+    items,
     summary: {
       totalCredit: summary.totalCredit || 0,
       totalDebit: summary.totalDebit || 0,
       balance: summary.balance || 0,
     },
-    meta: paginationMeta(total, page, limit) 
+    meta: paginationMeta(total, page, limit),
   };
 }
 
@@ -1930,7 +2007,10 @@ async function notifyPaymentDecision(payment, actor, req) {
 
 /** Helper for formatting in service */
 export function formatMoney(paisa) {
-  return (Math.round(paisa || 0) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (Math.round(paisa || 0) / 100).toLocaleString('en-BD', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 export default {
