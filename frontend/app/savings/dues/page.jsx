@@ -33,6 +33,9 @@ export default function DuesPage() {
   const { tr, lang } = useLang();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const hasRole = useAuthStore((state) => state.hasRole);
+  const canManualEntry = hasPermission('savings.manual_entry_all') || hasRole('super_admin', 'admin');
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -369,6 +372,7 @@ export default function DuesPage() {
         memberId={selectedMemberForMulti?._id}
         memberName={selectedMemberForMulti?.fullName}
         memberCode={selectedMemberForMulti?.code}
+        canManualEntry={canManualEntry}
         onClose={closeMultiMonthSelector}
         onSuccess={handleMultiMonthSuccess}
       />
