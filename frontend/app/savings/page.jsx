@@ -89,9 +89,8 @@ export default function SavingsPage() {
   const [memberSearchResults, setMemberSearchResults] = useState([]);
   const [memberSearchLoading, setMemberSearchLoading] = useState(false);
 
-  // Monthly selection & waiver state
+  // Monthly selection state
   const [monthlySelection, setMonthlySelection] = useState([]);
-  const [waiveLateFee, setWaiveLateFee] = useState(false);
   const [manualEntryError, setManualEntryError] = useState('');
 
   // Memoize query params to prevent unnecessary re-fetches
@@ -137,10 +136,9 @@ export default function SavingsPage() {
   );
   const monthlyState = monthlyData?.monthly || null;
 
-  // Reset monthly selection and waiver when member or type changes
+  // Reset monthly selection when member or type changes
   useEffect(() => {
     setMonthlySelection([]);
-    setWaiveLateFee(false);
   }, [manualEntryForm.memberId, manualEntryForm.savingsType]);
 
   const handleSearch = useCallback((e) => {
@@ -177,7 +175,6 @@ export default function SavingsPage() {
       isCustomAmount: false,
     });
     setMonthlySelection(period ? [period] : []);
-    setWaiveLateFee(false);
     setManualEntryOpen(true);
   }, []);
 
@@ -228,11 +225,9 @@ export default function SavingsPage() {
     setManualEntryError('');
 
     const isMonthly = manualEntryForm.savingsType === 'monthly';
-    const periods = isMonthly ? (options.periods || []) : [manualEntryForm.period];
-    if (isMonthly && periods.length === 0) {
-      setManualEntryError(tr('savings.selectMonthRequired'));
-      return;
-    }
+    const selectedPeriods = isMonthly ? (options.periods || []) : [manualEntryForm.period];
+    // When no periods selected, fall back to the form's period field
+    const periods = selectedPeriods.length > 0 ? selectedPeriods : [manualEntryForm.period];
 
     setManualEntryLoading(true);
     const failures = [];
@@ -252,7 +247,9 @@ export default function SavingsPage() {
           note: manualEntryForm.note || undefined,
         };
         if (isMonthly) {
-          payload.waiveLateFee = Boolean(options.waiveLateFee);
+          // Manual Savings Entry: Late fee is always 0, no waiver needed
+          // Allow Super Admin, Admin, Treasurer to submit any period even if member is not eligible
+          payload.allowPaidOverride = canManualEntry;
         } else {
           payload.amount = Number(manualEntryForm.amount);
           payload.isCustomAmount = manualEntryForm.isCustomAmount;
@@ -271,7 +268,6 @@ export default function SavingsPage() {
       toast.success(tr('savings.manualEntryCreated'));
       setManualEntryOpen(false);
       setMonthlySelection([]);
-      setWaiveLateFee(false);
       setManualEntryForm({
         memberId: '',
         memberSearch: '',
@@ -533,8 +529,6 @@ export default function SavingsPage() {
         monthlyLoading={monthlyLoading}
         selectedPeriods={monthlySelection}
         onSelectionChange={setMonthlySelection}
-        waiveLateFee={waiveLateFee}
-        onWaiveChange={setWaiveLateFee}
         error={manualEntryError}
         tr={tr}
       />
