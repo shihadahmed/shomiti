@@ -787,6 +787,7 @@ const en = {
   'savings.paymentDate': 'Payment Date',
   'savings.paymentDateHint': 'Actual date the payment was made (for historical entries)',
   'savings.selectMonthRequired': 'Select at least one unpaid month.',
+  'savings.correctionEntryHint': 'Paid months can be selected for correction entries (requires manual entry permission).',
   'savings.selectMemberForMulti': 'Click a member row to select them for multi-month entry',
   'savings.halfYearlyManualEntrySubtitle': 'Record historical half-yearly savings for any member',
   'savings.selectMemberRequired': 'Please select a member',
@@ -1191,6 +1192,7 @@ const en = {
   'common.debit': 'Debit',
   'common.credit': 'Credit',
   'common.balance': 'Balance',
+  'common.change': 'Change',
 
   'form.save': 'Save',
   'form.saving': 'Saving...',
@@ -2450,6 +2452,7 @@ const bn = {
   'savings.paymentDate': 'payment tarikh',
   'savings.paymentDateHint': 'payment dewar asole tarikh (oitihashik entry-r jonno)',
   'savings.selectMonthRequired': 'kompakse ekti onpaid mas nibechon korun.',
+  'savings.correctionEntryHint': 'shesh payment kora mas-gulo correction entry-r jonno nibechon kora jabe (manual entry permission dorkar).',
   'savings.selectMemberForMulti': 'table theke member click korun multi-month entry-r jonno',
   'savings.halfYearlyManualEntrySubtitle': 'koi member-er jonno oitihashik ardhabarshik sonchoy record korun',
   'savings.selectMemberRequired': 'member select korun',
@@ -2836,6 +2839,7 @@ const bn = {
   'common.debit': 'ডেবিট',
   'common.credit': 'ক্রেডিট',
   'common.balance': 'ব্যালেন্স',
+  'common.change': 'বদলান',
 
   'form.save': 'সংরক্ষণ করুন',
   'form.saving': 'সংরক্ষণ হচ্ছে...',
