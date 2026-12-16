@@ -6,7 +6,7 @@ import { useLang } from '@/lib/useLang';
 import { toast } from 'react-toastify';
 import { Icon, Button, Input, Modal, Checkbox, LoadingSpinner, formatMoney, formatDate } from '@/components/ui/common';
 
-export function MonthlyPeriodSelector({ memberId, memberName, memberCode, onClose, onSuccess }) {
+export function MonthlyPeriodSelector({ memberId, memberName, memberCode, canManualEntry, onClose, onSuccess }) {
   const { tr, lang } = useLang();
   const [periods, setPeriods] = useState([]);
   const [selected, setSelected] = useState(new Set());
@@ -26,13 +26,14 @@ export function MonthlyPeriodSelector({ memberId, memberName, memberCode, onClos
   useEffect(() => {
     if (!memberId) return;
     fetchUnpaidMonths();
-  }, [memberId]);
+  }, [memberId, canManualEntry]);
 
   const fetchUnpaidMonths = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/savings/historical-dues?memberId=${memberId}&limit=100`);
+      const includePaid = canManualEntry === true;
+      const res = await fetch(`/api/savings/historical-dues?memberId=${memberId}&limit=100${includePaid ? '&includePaid=true' : ''}`);
       const data = await res.json();
       if (data.success && data.data.items.length > 0) {
         const member = data.data.items[0];
@@ -95,6 +96,10 @@ export function MonthlyPeriodSelector({ memberId, memberName, memberCode, onClos
       return;
     }
 
+    // Check if any selected periods are already paid (for correction entries)
+    const hasPaidPeriods = selectedPeriods.some(p => p.isPaid === true);
+    const allowPaidOverride = canManualEntry && hasPaidPeriods;
+
     setSubmitting(true);
     let success = 0;
     let failed = 0;
@@ -108,7 +113,8 @@ export function MonthlyPeriodSelector({ memberId, memberName, memberCode, onClos
           method,
           paidAt,
           waiveLateFee,
-          note: 'Manual multi-month entry',
+          allowPaidOverride: period.isPaid ? allowPaidOverride : false,
+          note: period.isPaid ? 'Correction entry for paid month' : 'Manual multi-month entry',
         });
         success++;
       } catch (err) {
@@ -206,27 +212,37 @@ export function MonthlyPeriodSelector({ memberId, memberName, memberCode, onClos
             </thead>
             <tbody className="divide-y divide-brand-200">
               {periods.map((p) => (
-                <tr key={p.period} className="tr-hover">
+                <tr key={p.period} className={`tr-hover ${p.isPaid ? 'bg-green-50/50' : ''} ${p.isCancelled ? 'bg-red-50/50' : ''}`}>
                   <td className="td text-center">
                     <Checkbox
                       checked={selected.has(p.period)}
                       onChange={() => togglePeriod(p.period)}
                     />
                   </td>
-                  <td className="td font-mono text-brand-900">{p.period}</td>
+                  <td className="td font-mono text-brand-900">
+                    {p.period}
+                    {p.isPaid && <span className="ml-2 text-xs text-green-700 font-medium">(Paid)</span>}
+                    {p.isCancelled && <span className="ml-2 text-xs text-red-700 font-medium">(Cancelled)</span>}
+                  </td>
                   <td className="td font-mono text-brand-900">{formatMoney(p.principalPaisa || 0)}</td>
                   <td className="td font-mono text-amber-700">{formatMoney(p.lateFeePaisa || 0)}</td>
                   <td className="td font-mono font-semibold text-brand-900">{formatMoney(p.totalPaisa || 0)}</td>
                   <td className="td text-brand-700">{formatDate(p.dueDate)}</td>
                   <td className="td">
-                    <span className={`badge ${p.status === 'overdue' ? 'badge-red' : 'badge-amber'}`}>
-                      {tr(`savings.${p.status}`)}
+                    <span className={`badge ${p.isPaid ? 'badge-green' : p.isCancelled ? 'badge-red' : p.status === 'overdue' ? 'badge-red' : 'badge-amber'}`}>
+                      {p.isPaid ? (tr('savings.paid') || 'Paid') : p.isCancelled ? (tr('savings.cancelled') || 'Cancelled') : tr(`savings.${p.status}`)}
                     </span>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {canManualEntry && periods.some(p => p.isPaid) && (
+            <div className="p-3 bg-green-50 border-t border-brand-200 text-xs text-green-800">
+              <Icon name="info" className="inline h-3.5 w-3.5 mr-1" />
+              {tr('savings.correctionEntryHint') || 'Paid months can be selected for correction entries (requires manual entry permission).'}
+            </div>
+          )}
         </div>
 
         {/* Totals */}
