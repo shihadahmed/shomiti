@@ -20,10 +20,13 @@ const savingsTransactionSchema = new mongoose.Schema(
       validate: { validator: Number.isInteger, message: 'Amount must be integer paisa' },
     },
     method: { type: String, enum: PAYMENT_METHOD_VALUES, required: true },
+    providerRef: { type: String, trim: true, maxlength: 120 },
+    senderNumber: { type: String, trim: true, maxlength: 30 },
+    bankName: { type: String, trim: true, maxlength: 120 },
     status: {
       type: String,
       enum: TRANSACTION_STATUS_VALUES,
-      default: TRANSACTION_STATUS.POSTED, // Savings transactions are posted when payment is confirmed
+      default: TRANSACTION_STATUS.POSTED,
       index: true,
     },
     balanceAfterPaisa: { type: Number, min: 0, default: null },
