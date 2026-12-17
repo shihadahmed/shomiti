@@ -1,5 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const LOGO_PATH = path.resolve(__dirname, '../../../frontend/public/logo.png');
 
 const SOCIETY_NAME = 'SHOPNONIR SOMOBAI SOMITEE';
 const SOCIETY_ADDRESS = 'Dhaka, Bangladesh';
@@ -50,7 +57,6 @@ function collectPdf(doc) {
     doc.on('data', (chunk) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    doc.end();
   });
 }
 
@@ -162,13 +168,14 @@ function drawDashedLine(doc, x, y, width, dashLength = 4, gapLength = 4) {
   }
 }
 
-function drawCircleStamp(doc, x, y, radius, text) {
+function drawStamp(doc, cx, cy, radius, text) {
   doc.save();
-  doc.strokeColor(BRAND).lineWidth(2);
-  doc.circle(x, y, radius).stroke();
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(14);
-  const textWidth = doc.widthOfString(text);
-  doc.text(text, x - textWidth / 2, y - 5);
+  doc.translate(cx, cy);
+  doc.rotate(-12);
+  doc.strokeColor(BRAND).lineWidth(2).circle(0, 0, radius).stroke();
+  doc.strokeColor(BRAND).lineWidth(0.8).circle(0, 0, radius - 4).stroke();
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12);
+  doc.text(text, -radius, -5, { width: radius * 2, align: 'center' });
   doc.restore();
 }
 
@@ -176,7 +183,7 @@ export async function buildPaymentReceiptPdf(payment) {
   const receiptNo = payment.receiptNo || payment.paymentNo;
   const pageWidth = 360;
   const pageHeight = 620;
-  const margin = 20;
+  const margin = 22;
   const contentWidth = pageWidth - margin * 2;
 
   const doc = new PDFDocument({ size: [pageWidth, pageHeight], margin: 0 });
@@ -186,163 +193,141 @@ export async function buildPaymentReceiptPdf(payment) {
   const due = payment.savingsDue || {};
   const paidAt = payment.paidAt || payment.confirmedAt || payment.createdAt;
   const paymentDate = formatDate(paidAt);
-  const paymentTime = paidAt ? new Date(paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '-';
+  const paymentTime = paidAt
+    ? new Date(paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' })
+    : '-';
   const savingsTypeLabel = TYPE_LABELS[due.savingsType] || 'Savings deposit';
   const methodLabel = METHOD_LABELS[payment.method] || payment.method;
   const principalAmount = money(due.principalPaisa ?? payment.amountPaisa);
   const lateFeeAmount = money(due.lateFeePaisa || 0);
   const totalAmount = money(payment.amountPaisa);
 
-  // Background
+  // White background + subtle outer border
   doc.rect(0, 0, pageWidth, pageHeight).fill('#ffffff');
+  doc.strokeColor('#e5e7eb').lineWidth(1).rect(10, 10, pageWidth - 20, pageHeight - 20).stroke();
 
-  // Header - Shopnonir branding
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(14).text(SOCIETY_NAME, margin, margin, { width: contentWidth, align: 'center' });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(SOCIETY_ADDRESS, margin, margin + 18, { width: contentWidth, align: 'center' });
-  doc.moveDown(0.5);
+  // Top Header with Logo
+  let y = 26;
+  const hasLogo = fs.existsSync(LOGO_PATH);
+  if (hasLogo) {
+    doc.image(LOGO_PATH, margin, y, { fit: [42, 42] });
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12.5).text(SOCIETY_NAME, margin + 50, y + 6, { width: contentWidth - 50, align: 'left' });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(SOCIETY_ADDRESS, margin + 50, y + 23, { width: contentWidth - 50, align: 'left' });
+    y += 52;
+  } else {
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(14).text(SOCIETY_NAME, margin, y, { width: contentWidth, align: 'center' });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(SOCIETY_ADDRESS, margin, y + 18, { width: contentWidth, align: 'center' });
+    y += 38;
+  }
 
-  // Bill title
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(11).text('SAVINGS PAYMENT RECEIPT', margin, margin + 32, { width: contentWidth, align: 'center' });
-  doc.moveDown(0.3);
+  // Receipt Title Pill
+  doc.roundedRect(margin, y, contentWidth, 24, 4).fill(SURFACE);
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(10).text('SAVINGS PAYMENT RECEIPT', margin, y + 7, { width: contentWidth, align: 'center' });
+  y += 34;
 
-  // Dashed line
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.5);
+  // Receipt Meta (Receipt No | Date & Time)
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('RECEIPT NO', margin, y);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9.5).text(receiptNo, margin, y + 10);
 
-  // Receipt number and date
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('RECEIPT NO:', margin, doc.y, { width: contentWidth / 2 - 5, align: 'left' });
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(receiptNo, margin, doc.y + 10, { width: contentWidth / 2 - 5, align: 'left' });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('DATE & TIME', margin + contentWidth / 2, y, { width: contentWidth / 2, align: 'right' });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(`${paymentDate}, ${paymentTime}`, margin + contentWidth / 2, y + 10, { width: contentWidth / 2, align: 'right' });
+  y += 30;
 
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('DATE:', margin + contentWidth / 2, doc.y, { width: contentWidth / 2 - 5, align: 'right' });
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(paymentDate, margin + contentWidth / 2, doc.y + 10, { width: contentWidth / 2 - 5, align: 'right' });
+  drawDashedLine(doc, margin, y, contentWidth);
+  y += 12;
 
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('TIME:', margin + contentWidth / 2, doc.y + 22, { width: contentWidth / 2 - 5, align: 'right' });
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(paymentTime, margin + contentWidth / 2, doc.y + 32, { width: contentWidth / 2 - 5, align: 'right' });
-
-  doc.y += 45;
-
-  // Dashed line
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.5);
-
-  // Bill Information Section
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('BILL INFORMATION', margin, doc.y, { width: contentWidth, align: 'left' });
-  doc.moveDown(0.5);
+  // Bill Information
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('BILL INFORMATION', margin, y);
+  y += 16;
 
   const billInfo = [
-    { label: 'Member Name', value: member.fullName || '-' },
-    { label: 'Member ID', value: member.code || '-' },
-    { label: 'Phone', value: member.phone || '-' },
-    { label: 'Savings Type', value: savingsTypeLabel },
-    { label: 'Period', value: due.period || '-' },
+    ['Member Name', member.fullName || '-'],
+    ['Member ID', member.code || '-'],
+    ['Phone', member.phone || '-'],
+    ['Savings Type', savingsTypeLabel],
+    ['Period', due.period || '-'],
   ];
 
-  billInfo.forEach((item, idx) => {
-    const y = doc.y;
-    doc.fillColor(MUTED).font('Helvetica').fontSize(7).text(item.label.toUpperCase(), margin, y, { width: contentWidth * 0.4, align: 'left' });
-    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.value, margin + contentWidth * 0.45, y, { width: contentWidth * 0.55, align: 'right' });
-    doc.y = y + 16;
+  billInfo.forEach(([label, val]) => {
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(label, margin, y, { width: contentWidth * 0.45 });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(String(val), margin + contentWidth * 0.45, y, { width: contentWidth * 0.55, align: 'right' });
+    y += 16;
   });
 
-  doc.moveDown(0.3);
+  y += 4;
+  drawDashedLine(doc, margin, y, contentWidth);
+  y += 12;
 
-  // Dashed line
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.5);
-
-  // Payment Information Section
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('PAYMENT INFORMATION', margin, doc.y, { width: contentWidth, align: 'left' });
-  doc.moveDown(0.5);
+  // Payment Information
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('PAYMENT INFORMATION', margin, y);
+  y += 16;
 
   const paymentInfo = [
-    { label: 'Payment Method', value: methodLabel },
-    { label: 'Transaction Ref', value: payment.providerRef || payment.transaction?.txnNo || '-' },
-    { label: 'Bank Name', value: payment.bankName || '-' },
-    { label: 'Sender Number', value: payment.senderNumber || '-' },
+    ['Payment Method', methodLabel],
+    ['Transaction Ref', payment.providerRef || payment.transaction?.txnNo || '-'],
+    ['Bank Name', payment.bankName || '-'],
+    ['Sender Number', payment.senderNumber || '-'],
   ];
 
-  paymentInfo.forEach((item) => {
-    if (item.value === '-') return;
-    const y = doc.y;
-    doc.fillColor(MUTED).font('Helvetica').fontSize(7).text(item.label.toUpperCase(), margin, y, { width: contentWidth * 0.45, align: 'left' });
-    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.value, margin + contentWidth * 0.5, y, { width: contentWidth * 0.5, align: 'right' });
-    doc.y = y + 16;
+  paymentInfo.forEach(([label, val]) => {
+    if (val === '-') return;
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(label, margin, y, { width: contentWidth * 0.45 });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(String(val), margin + contentWidth * 0.45, y, { width: contentWidth * 0.55, align: 'right' });
+    y += 16;
   });
 
-  doc.moveDown(0.3);
+  y += 4;
+  drawDashedLine(doc, margin, y, contentWidth);
+  y += 12;
 
-  // Dashed line
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.5);
+  // Amount Breakdown
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('AMOUNT BREAKDOWN', margin, y);
+  y += 16;
 
-  // Amount breakdown table
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('AMOUNT BREAKDOWN', margin, doc.y, { width: contentWidth, align: 'left' });
-  doc.moveDown(0.5);
+  doc.fillColor(INK).font('Helvetica').fontSize(8.5).text(savingsTypeLabel, margin, y, { width: contentWidth * 0.6 });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(principalAmount, margin + contentWidth * 0.6, y, { width: contentWidth * 0.4, align: 'right' });
+  y += 16;
 
-  const amounts = [
-    { label: savingsTypeLabel, amount: principalAmount },
-    { label: 'Late Fee', amount: lateFeeAmount },
-  ];
+  doc.fillColor(INK).font('Helvetica').fontSize(8.5).text('Late Fee', margin, y, { width: contentWidth * 0.6 });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(lateFeeAmount, margin + contentWidth * 0.6, y, { width: contentWidth * 0.4, align: 'right' });
+  y += 18;
 
-  amounts.forEach((item) => {
-    const y = doc.y;
-    doc.fillColor(INK).font('Helvetica').fontSize(8).text(item.label, margin, y, { width: contentWidth * 0.6, align: 'left' });
-    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.amount, margin + contentWidth * 0.6, y, { width: contentWidth * 0.4, align: 'right' });
-    doc.y = y + 16;
-  });
+  // Highlighted Total Box
+  doc.roundedRect(margin, y, contentWidth, 28, 4).fill(SURFACE);
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9.5).text('TOTAL PAID', margin + 10, y + 8, { width: contentWidth * 0.5 });
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(11).text(totalAmount, margin + contentWidth * 0.45, y + 7, { width: contentWidth * 0.55 - 10, align: 'right' });
+  y += 42;
 
-  // Total line
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.3);
-  const totalY = doc.y;
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('TOTAL PAID', margin, totalY, { width: contentWidth * 0.6, align: 'left' });
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(10).text(totalAmount, margin + contentWidth * 0.6, totalY, { width: contentWidth * 0.4, align: 'right' });
-  doc.y = totalY + 20;
+  // PAID Stamp (Left) & QR Code (Right) side by side
+  drawStamp(doc, margin + 62, y + 40, 30, 'PAID');
 
-  // PAID circle stamp (centered)
-  const stampX = pageWidth / 2;
-  const stampY = doc.y + 25;
-  drawCircleStamp(doc, stampX, stampY, 30, 'PAID');
-
-  // Late fee waived note
-  if (due.lateFeeWaived === true) {
-    doc.y = stampY + 35;
-    doc.fillColor('#8a6d3b').font('Helvetica').fontSize(7).text('Late fee waived — historical migration entry.', margin, doc.y, { width: contentWidth, align: 'center' });
-  }
-
-  doc.y = stampY + 45;
-
-  // QR Code section
   const qrUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/receipts/${encodeURIComponent(receiptNo)}`;
   try {
-    const qrBuffer = await QRCode.toBuffer(qrUrl, { width: 80, margin: 1 });
-    const qrX = (pageWidth - 80) / 2;
-    doc.image(qrBuffer, qrX, doc.y, { width: 80, height: 80 });
-    doc.y += 85;
+    const qrBuffer = await QRCode.toBuffer(qrUrl, { width: 90, margin: 1 });
+    doc.image(qrBuffer, pageWidth - margin - 82, y, { width: 80, height: 80 });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(6.5).text('Scan for online copy', pageWidth - margin - 92, y + 82, { width: 100, align: 'center' });
   } catch (e) {
-    doc.moveDown(2);
+    // skip QR if generation fails
   }
 
-  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text('Scan for online copy', margin, doc.y, { width: contentWidth, align: 'center' });
-  doc.moveDown(0.3);
+  y += 102;
+  drawDashedLine(doc, margin, y, contentWidth);
+  y += 10;
+
+  if (due.lateFeeWaived === true) {
+    doc.fillColor('#8a6d3b').font('Helvetica').fontSize(7).text('Late fee waived — historical migration entry.', margin, y, { width: contentWidth, align: 'center' });
+    y += 12;
+  }
 
   // Footer
-  drawDashedLine(doc, margin, doc.y, contentWidth);
-  doc.moveDown(0.3);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text(
-    `Computer-generated. Generated on ${formatDate(new Date())}.`,
+  doc.fillColor(MUTED).font('Helvetica').fontSize(6.5).text(
+    `This receipt has been generated electronically on ${formatDate(new Date())}.`,
     margin,
-    doc.y,
-    { width: contentWidth, align: 'center', lineBreak: false }
-  );
-  doc.moveDown(0.2);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text(
-    'Authorised signature',
-    margin,
-    doc.y,
-    { width: contentWidth, align: 'center', lineBreak: false }
+    y,
+    { width: contentWidth, align: 'center' },
   );
 
+  doc.end();
   return done;
 }
 
@@ -402,6 +387,7 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
   }
 
   drawFooter(doc);
+  doc.end();
   return done;
 }
 
@@ -439,7 +425,7 @@ export async function buildExpenseVoucherPdf(expense) {
     doc.moveDown(1);
     doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12).text('Approval Chain');
     doc.moveDown(0.5);
-    
+
     expense.approvals.forEach((a) => {
       const approvalLine = `${a.role}: ${a.decision} by ${a.user?.name || 'Unknown'} at ${formatDate(a.at)}`;
       doc.fillColor(INK).font('Helvetica').fontSize(9).text(approvalLine);
@@ -451,6 +437,7 @@ export async function buildExpenseVoucherPdf(expense) {
   }
 
   drawFooter(doc);
+  doc.end();
   return done;
 }
 
