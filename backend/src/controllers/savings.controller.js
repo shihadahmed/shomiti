@@ -392,15 +392,12 @@ export const memberStatementExport = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
-export const memberStatementPdf = asyncHandler(async (req, res) => {
-  if (!req.user.memberId) {
-    throw ApiError.badRequest('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
-  }
+async function sendMemberStatementPdf(res, memberId, query) {
   const { member, statement } = await savingsService.getStatementPdfData(
-    String(req.user.memberId),
-    req.query,
+    String(memberId),
+    query,
   );
-  const buffer = await buildMemberStatementPdf(member, statement, req.query);
+  const buffer = await buildMemberStatementPdf(member, statement, query);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader(
     'Content-Disposition',
@@ -408,6 +405,17 @@ export const memberStatementPdf = asyncHandler(async (req, res) => {
   );
   res.setHeader('Content-Length', buffer.length);
   res.end(buffer);
+}
+
+export const memberStatementPdf = asyncHandler(async (req, res) => {
+  if (!req.user.memberId) {
+    throw ApiError.badRequest('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
+  }
+  await sendMemberStatementPdf(res, req.user.memberId, req.query);
+});
+
+export const memberStatementPdfForMember = asyncHandler(async (req, res) => {
+  await sendMemberStatementPdf(res, req.params.memberId, req.query);
 });
 
 export const getHistoricalDues = asyncHandler(async (req, res) => {
@@ -439,6 +447,7 @@ export default {
   memberStatement,
   memberStatementExport,
   memberStatementPdf,
+  memberStatementPdfForMember,
   payMonthlySaving,
   getHistoricalDues,
   publicReceipt,
