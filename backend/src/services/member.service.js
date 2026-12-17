@@ -209,13 +209,13 @@ export async function createMember(payload, actor, req) {
     );
   }
 
+  const code = await nextMemberCode();
   const session = await mongoose.startSession();
   let outcome;
 
   try {
     outcome = await session.withTransaction(async () => {
       const joinDate = payload.joinDate ? new Date(payload.joinDate) : new Date();
-      const code = await nextMemberCode();
       const accountNo = await nextDocNo('SAV', 'savings-account', { date: joinDate });
 
       const nominees = Array.isArray(payload.nominees) ? payload.nominees.map((n) => ({

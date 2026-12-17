@@ -9,7 +9,7 @@ import Payment from '../models/Payment.js';
 import SavingsScheme from '../models/SavingsScheme.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
-import { nextDocNo } from '../utils/sequence.js';
+import { nextDocNo, nextReceiptNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
 import { parseDhakaDateInput, dhakaCalendarDate } from '../utils/dhaka-date.js';
@@ -576,6 +576,7 @@ export async function paySavingsDue(
   const cleanBankName = payload.bankName ? String(payload.bankName).trim() : undefined;
 
   const businessDate = paidAt || nowInDhaka();
+  const receiptNo = needsOfflineVerification ? undefined : await nextReceiptNo(member);
   const session = await mongoose.startSession();
 
   try {
@@ -586,7 +587,6 @@ export async function paySavingsDue(
       }
 
       const paymentNo = await nextDocNo('PAY', 'payment', { date: nowInDhaka() });
-      const receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
 
       const isCorrection =
         allowPaidOverride &&
@@ -611,7 +611,7 @@ export async function paySavingsDue(
             slipUrl: slip?.url,
             slipPublicId: slip?.publicId || undefined,
             slipMimeType: slip?.mimeType || undefined,
-            receiptNo: needsOfflineVerification ? undefined : receiptNo,
+            receiptNo,
             createdBy: actor._id,
             paidAt: needsOfflineVerification ? (paidAt || undefined) : businessDate,
             confirmedBy: needsOfflineVerification ? undefined : actor._id,
@@ -640,7 +640,7 @@ export async function paySavingsDue(
               ? TRANSACTION_STATUS.PENDING_APPROVAL
               : TRANSACTION_STATUS.POSTED,
             payment: payment._id,
-            receiptNo: needsOfflineVerification ? undefined : receiptNo,
+            receiptNo,
             note: paymentNote,
             idempotencyKey: idempotencyKey || undefined,
             createdBy: actor._id,
@@ -718,6 +718,16 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
     );
   }
 
+  let preGeneratedReceiptNo;
+  if (isApproved) {
+    const pending = await Payment.findById(paymentId).select('status receiptNo member').lean();
+    if (pending && pending.status === PAYMENT_STATUS.PENDING && !pending.receiptNo) {
+      const member = await Member.findById(pending.member).select('_id code').lean();
+      if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+      preGeneratedReceiptNo = await nextReceiptNo(member);
+    }
+  }
+
   const session = await mongoose.startSession();
 
   try {
@@ -763,14 +773,20 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
       pmt.paidAt = effectiveDate;
 
       if (!pmt.receiptNo) {
-        pmt.receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
+        if (preGeneratedReceiptNo) {
+          pmt.receiptNo = preGeneratedReceiptNo;
+        } else {
+          const member = await Member.findById(pmt.member).session(session);
+          if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+          pmt.receiptNo = await nextReceiptNo(member);
+        }
       }
       await pmt.save({ session });
 
       const txn = await SavingsTransaction.findById(pmt.transaction).session(session);
       if (txn) {
-        await applyPosting({ txn, actor, session, effectiveDate });
         txn.receiptNo = pmt.receiptNo;
+        await applyPosting({ txn, actor, session, effectiveDate });
         await txn.save({ session });
       }
 
@@ -828,7 +844,9 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
   txn.postedBy = actor._id;
   txn.postedAt = effectiveDate;
   if (!txn.receiptNo) {
-    txn.receiptNo = await nextDocNo('RCP', 'receipt', { date: effectiveDate });
+    const member = await Member.findById(txn.member).session(session);
+    if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+    txn.receiptNo = await nextReceiptNo(member);
   }
   await txn.save({ session });
 

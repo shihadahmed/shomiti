@@ -12,6 +12,7 @@ import SavingsDue from '../src/models/SavingsDue.js';
 import Payment from '../src/models/Payment.js';
 import SavingsTransaction from '../src/models/SavingsTransaction.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
+import Counter from '../src/models/Counter.js';
 import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
@@ -111,6 +112,7 @@ beforeEach(async () => {
     Payment.deleteMany({}),
     SavingsTransaction.deleteMany({}),
     SavingsSettings.deleteMany({}),
+    Counter.deleteMany({ key: /^receipt:/ }),
   ]);
 });
 
@@ -138,11 +140,13 @@ describe('monthly savings payment flow', () => {
     assert.equal(paymentCount, 1);
     const payment = await Payment.findOne({ member: member._id });
     assert.equal(payment.status, 'confirmed');
+    assert.equal(payment.receiptNo, `R${member.code}-DP1`);
 
     const txnCount = await SavingsTransaction.countDocuments({ member: member._id });
     assert.equal(txnCount, 1);
     const txn = await SavingsTransaction.findOne({ member: member._id });
     assert.equal(txn.status, 'posted');
+    assert.equal(txn.receiptNo, payment.receiptNo);
 
     const account = await SavingsAccount.findOne({ member: member._id });
     assert.equal(account.balancePaisa, 1000000);
@@ -254,5 +258,10 @@ describe('monthly savings payment flow', () => {
 
     const due = await SavingsDue.findOne({ member: member._id, savingsType: 'monthly' });
     assert.equal(due.status, 'paid');
+
+    const verifiedPayment = await Payment.findById(paymentId);
+    const txn = await SavingsTransaction.findOne({ member: member._id });
+    assert.equal(verifiedPayment.receiptNo, `R${member.code}-DP1`);
+    assert.equal(txn.receiptNo, verifiedPayment.receiptNo);
   });
 });

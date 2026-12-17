@@ -42,48 +42,43 @@ export async function nextDocNo(prefix, key, options = {}) {
   return formatDocNo(prefix, sequence, options.date, options.pad);
 }
 
-/** Member codes map years onto letters starting at A for 2024. */
-export const MEMBER_CODE_BASE_YEAR = 2024;
-const MONTH_LETTERS = 'ABCDEFGHIJKL';
-const MEMBER_CODE_MAX_SEQUENCE = 9999;
-
-/** Year letter for a date: 2024 => A, 2025 => B, 2026 => C, ... */
-export function memberYearLetter(date = new Date()) {
-  return String.fromCharCode(65 + (new Date(date).getFullYear() - MEMBER_CODE_BASE_YEAR));
-}
-
-/** Month letter for a date: Jan => A, Nov => K, Dec => L. */
-export function memberMonthLetter(date = new Date()) {
-  return MONTH_LETTERS[new Date(date).getMonth()];
-}
-
-/** Formats a six-character member code, e.g. C0001K for November 2026. */
-export function formatMemberCode(sequence, date = new Date()) {
-  return `${memberYearLetter(date)}${String(sequence).padStart(4, '0')}${memberMonthLetter(date)}`;
+/** Formats a member code, e.g. S01. */
+export function formatMemberCode(sequence) {
+  return `S${String(sequence).padStart(2, '0')}`;
 }
 
 /**
- * Allocates the next member code for the month `date` falls in.
- *
- * The sequence restarts at 0001 each month and is incremented atomically by
- * MongoDB, so concurrent signups can never receive the same code.
+ * Allocates the next member code from a single shared sequence so concurrent
+ * signups can never receive the same code.
  */
-export async function nextMemberCode(date = new Date()) {
-  const at = new Date(date);
-  const key = `member-code:${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}`;
-  const sequence = await nextSequence(key);
-  if (sequence > MEMBER_CODE_MAX_SEQUENCE) {
-    throw new Error(`Member code sequence overflow for "${key}".`);
-  }
-  return formatMemberCode(sequence, at);
+export async function nextMemberCode() {
+  const sequence = await nextSequence('member-code');
+  return formatMemberCode(sequence);
+}
+
+/** Counter key for a member's per-member receipt sequence. */
+export function receiptCounterKey(memberId) {
+  return `receipt:${memberId}`;
+}
+
+/** Formats a receipt number, e.g. RS01-DP1 for member S01. */
+export function formatReceiptNo(memberCode, sequence) {
+  return `R${String(memberCode).toUpperCase()}-DP${sequence}`;
+}
+
+/** Allocates the next receipt number for a member. */
+export async function nextReceiptNo(member) {
+  const sequence = await nextSequence(receiptCounterKey(member._id));
+  return formatReceiptNo(member.code, sequence);
 }
 
 export default {
   nextSequence,
   formatDocNo,
   nextDocNo,
-  memberYearLetter,
-  memberMonthLetter,
   formatMemberCode,
   nextMemberCode,
+  receiptCounterKey,
+  formatReceiptNo,
+  nextReceiptNo,
 };
