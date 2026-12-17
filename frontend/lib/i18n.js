@@ -1501,6 +1501,7 @@ const en = {
   'statement.dateTo': 'To Date',
   'statement.filter': 'Filter',
   'statement.downloadPdf': 'Download PDF',
+  'statement.downloadStatementPdf': 'Download Statement PDF',
   'statement.noTransactions': 'No transactions found for the selected period.',
 
   // Documents
@@ -3173,6 +3174,7 @@ const bn = {
   'statement.dateTo': 'শেষ তারিখ',
   'statement.filter': 'ফিল্টার',
   'statement.downloadPdf': 'পিডিএফ ডাউনলোড',
+  'statement.downloadStatementPdf': 'স্টেটমেন্ট পিডিএফ ডাউনলোড',
   'statement.noTransactions': 'নির্বাচিত সময়ের জন্য কোনো লেনদেন পাওয়া যায়নি।',
 
   // Documents

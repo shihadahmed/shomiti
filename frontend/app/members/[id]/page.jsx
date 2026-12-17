@@ -57,6 +57,9 @@ export default function MemberProfilePage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [mounted, setMounted] = useState(false);
   const [showAccessModal, setShowAccessModal] = useState(false);
+  const [statementFrom, setStatementFrom] = useState('');
+  const [statementTo, setStatementTo] = useState('');
+  const [downloadingStatement, setDownloadingStatement] = useState(false);
 
   const { data: memberResponse, loading, error, reload } = useApi(
     `/members/${memberId}`,
@@ -313,6 +316,25 @@ export default function MemberProfilePage() {
       </AppShell>
     );
   }
+
+  const handleDownloadStatement = async () => {
+    if (!memberId || downloadingStatement) return;
+    setDownloadingStatement(true);
+    try {
+      const query = new URLSearchParams();
+      if (statementFrom) query.set('from', statementFrom);
+      if (statementTo) query.set('to', statementTo);
+      const queryString = query.toString();
+      await downloadFile(
+        `/api/savings/members/${memberId}/statement/pdf${queryString ? `?${queryString}` : ''}`,
+        `statement-${member.code || memberId}.pdf`,
+      );
+    } catch {
+      toast.error(tr('payments.downloadFailed'));
+    } finally {
+      setDownloadingStatement(false);
+    }
+  };
 
   const openMemberManualEntry = (selectedPeriod) => {
     const validPeriod =
@@ -1146,21 +1168,59 @@ export default function MemberProfilePage() {
   return (
     <AppShell>
       {/* Top Action Bar */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <PageHeader
             title={tr('members.memberProfile')}
             subtitle={tr('members.memberProfileSubtitle')}
           />
         </div>
-        {canManageMembers?.() && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="outline" onClick={() => router.push(`/members/${memberId}/edit`)}>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-40">
+            <label
+              htmlFor="member-statement-from"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-brand-500"
+            >
+              {tr('statement.dateFrom')}
+            </label>
+            <input
+              id="member-statement-from"
+              type="date"
+              value={statementFrom}
+              onChange={(event) => setStatementFrom(event.target.value)}
+              className="input h-10"
+            />
+          </div>
+          <div className="w-40">
+            <label
+              htmlFor="member-statement-to"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-brand-500"
+            >
+              {tr('statement.dateTo')}
+            </label>
+            <input
+              id="member-statement-to"
+              type="date"
+              value={statementTo}
+              onChange={(event) => setStatementTo(event.target.value)}
+              className="input h-10"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            onClick={handleDownloadStatement}
+            disabled={downloadingStatement}
+          >
+            <Icon name="download" className="h-4 w-4 mr-1.5" />
+            {downloadingStatement ? tr('common.loading') : tr('statement.downloadStatementPdf')}
+          </Button>
+          {canManageMembers?.() && (
+            <Button variant="secondary" onClick={() => router.push(`/members/${memberId}/edit`)}>
               <Icon name="pencilLine" className="h-4 w-4 mr-1.5" />
               {tr('common.edit')}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Modern Tabs Navigation */}
