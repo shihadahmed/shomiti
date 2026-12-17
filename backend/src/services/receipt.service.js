@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import QRCode from 'qrcode';
 
 const SOCIETY_NAME = 'SHOPNONIR SOMOBAI SOMITEE';
 const SOCIETY_ADDRESS = 'Dhaka, Bangladesh';
@@ -151,77 +152,197 @@ function drawFooter(doc) {
   );
 }
 
-export async function buildPaymentReceiptPdf(payment) {
-  const doc = new PDFDocument({ size: 'A4', margin: 50 });
-  const done = collectPdf(doc);
+function drawDashedLine(doc, x, y, width, dashLength = 4, gapLength = 4) {
+  doc.strokeColor(LINE).lineWidth(1);
+  let currentX = x;
+  while (currentX < x + width) {
+    const endX = Math.min(currentX + dashLength, x + width);
+    doc.moveTo(currentX, y).lineTo(endX, y).stroke();
+    currentX += dashLength + gapLength;
+  }
+}
 
-  drawHeader(doc, 'Savings Payment Receipt', `Receipt No: ${payment.receiptNo || payment.paymentNo}`);
+function drawCircleStamp(doc, x, y, radius, text) {
+  doc.save();
+  doc.strokeColor(BRAND).lineWidth(2);
+  doc.circle(x, y, radius).stroke();
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(14);
+  const textWidth = doc.widthOfString(text);
+  doc.text(text, x - textWidth / 2, y - 5);
+  doc.restore();
+}
+
+export async function buildPaymentReceiptPdf(payment) {
+  const receiptNo = payment.receiptNo || payment.paymentNo;
+  const pageWidth = 360;
+  const pageHeight = 620;
+  const margin = 20;
+  const contentWidth = pageWidth - margin * 2;
+
+  const doc = new PDFDocument({ size: [pageWidth, pageHeight], margin: 0 });
+  const done = collectPdf(doc);
 
   const member = payment.member || {};
   const due = payment.savingsDue || {};
+  const paidAt = payment.paidAt || payment.confirmedAt || payment.createdAt;
+  const paymentDate = formatDate(paidAt);
+  const paymentTime = paidAt ? new Date(paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '-';
+  const savingsTypeLabel = TYPE_LABELS[due.savingsType] || 'Savings deposit';
+  const methodLabel = METHOD_LABELS[payment.method] || payment.method;
+  const principalAmount = money(due.principalPaisa ?? payment.amountPaisa);
+  const lateFeeAmount = money(due.lateFeePaisa || 0);
+  const totalAmount = money(payment.amountPaisa);
 
-  fieldGrid(doc, [
-    { label: 'Member name', value: member.fullName },
-    { label: 'Member ID', value: member.code },
-    { label: 'Phone', value: member.phone },
-  ]);
+  // Background
+  doc.rect(0, 0, pageWidth, pageHeight).fill('#ffffff');
 
-  fieldGrid(doc, [
-    { label: 'Payment date', value: formatDate(payment.paidAt || payment.confirmedAt || payment.createdAt) },
-    { label: 'Payment no', value: payment.paymentNo },
-    { label: 'Status', value: String(payment.status || '').toUpperCase() },
-  ]);
-
+  // Header - Shopnonir branding
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(14).text(SOCIETY_NAME, margin, margin, { width: contentWidth, align: 'center' });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8).text(SOCIETY_ADDRESS, margin, margin + 18, { width: contentWidth, align: 'center' });
   doc.moveDown(0.5);
-  drawTable(
-    doc,
-    [
-      { key: 'label', label: 'DESCRIPTION', width: 180 },
-      { key: 'period', label: 'PERIOD', width: 90 },
-      { key: 'amount', label: 'AMOUNT', width: 225, align: 'right' },
-    ],
-    [
-      {
-        label: TYPE_LABELS[due.savingsType] || 'Savings deposit',
-        period: due.period || '-',
-        amount: money(due.principalPaisa ?? payment.amountPaisa),
-      },
-      {
-        label: 'Late fee',
-        period: due.period || '-',
-        amount: money(due.lateFeePaisa || 0),
-      },
-      {
-        label: 'Total paid',
-        period: due.period || '-',
-        amount: money(payment.amountPaisa),
-      },
-    ],
+
+  // Bill title
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(11).text('SAVINGS PAYMENT RECEIPT', margin, margin + 32, { width: contentWidth, align: 'center' });
+  doc.moveDown(0.3);
+
+  // Dashed line
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.5);
+
+  // Receipt number and date
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('RECEIPT NO:', margin, doc.y, { width: contentWidth / 2 - 5, align: 'left' });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(receiptNo, margin, doc.y + 10, { width: contentWidth / 2 - 5, align: 'left' });
+
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('DATE:', margin + contentWidth / 2, doc.y, { width: contentWidth / 2 - 5, align: 'right' });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(paymentDate, margin + contentWidth / 2, doc.y + 10, { width: contentWidth / 2 - 5, align: 'right' });
+
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('TIME:', margin + contentWidth / 2, doc.y + 22, { width: contentWidth / 2 - 5, align: 'right' });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(paymentTime, margin + contentWidth / 2, doc.y + 32, { width: contentWidth / 2 - 5, align: 'right' });
+
+  doc.y += 45;
+
+  // Dashed line
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.5);
+
+  // Bill Information Section
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('BILL INFORMATION', margin, doc.y, { width: contentWidth, align: 'left' });
+  doc.moveDown(0.5);
+
+  const billInfo = [
+    { label: 'Member Name', value: member.fullName || '-' },
+    { label: 'Member ID', value: member.code || '-' },
+    { label: 'Phone', value: member.phone || '-' },
+    { label: 'Savings Type', value: savingsTypeLabel },
+    { label: 'Period', value: due.period || '-' },
+  ];
+
+  billInfo.forEach((item, idx) => {
+    const y = doc.y;
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7).text(item.label.toUpperCase(), margin, y, { width: contentWidth * 0.4, align: 'left' });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.value, margin + contentWidth * 0.45, y, { width: contentWidth * 0.55, align: 'right' });
+    doc.y = y + 16;
+  });
+
+  doc.moveDown(0.3);
+
+  // Dashed line
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.5);
+
+  // Payment Information Section
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('PAYMENT INFORMATION', margin, doc.y, { width: contentWidth, align: 'left' });
+  doc.moveDown(0.5);
+
+  const paymentInfo = [
+    { label: 'Payment Method', value: methodLabel },
+    { label: 'Transaction Ref', value: payment.providerRef || payment.transaction?.txnNo || '-' },
+    { label: 'Bank Name', value: payment.bankName || '-' },
+    { label: 'Sender Number', value: payment.senderNumber || '-' },
+  ];
+
+  paymentInfo.forEach((item) => {
+    if (item.value === '-') return;
+    const y = doc.y;
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7).text(item.label.toUpperCase(), margin, y, { width: contentWidth * 0.45, align: 'left' });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.value, margin + contentWidth * 0.5, y, { width: contentWidth * 0.5, align: 'right' });
+    doc.y = y + 16;
+  });
+
+  doc.moveDown(0.3);
+
+  // Dashed line
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.5);
+
+  // Amount breakdown table
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('AMOUNT BREAKDOWN', margin, doc.y, { width: contentWidth, align: 'left' });
+  doc.moveDown(0.5);
+
+  const amounts = [
+    { label: savingsTypeLabel, amount: principalAmount },
+    { label: 'Late Fee', amount: lateFeeAmount },
+  ];
+
+  amounts.forEach((item) => {
+    const y = doc.y;
+    doc.fillColor(INK).font('Helvetica').fontSize(8).text(item.label, margin, y, { width: contentWidth * 0.6, align: 'left' });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(item.amount, margin + contentWidth * 0.6, y, { width: contentWidth * 0.4, align: 'right' });
+    doc.y = y + 16;
+  });
+
+  // Total line
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.3);
+  const totalY = doc.y;
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9).text('TOTAL PAID', margin, totalY, { width: contentWidth * 0.6, align: 'left' });
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(10).text(totalAmount, margin + contentWidth * 0.6, totalY, { width: contentWidth * 0.4, align: 'right' });
+  doc.y = totalY + 20;
+
+  // PAID circle stamp (centered)
+  const stampX = pageWidth / 2;
+  const stampY = doc.y + 25;
+  drawCircleStamp(doc, stampX, stampY, 30, 'PAID');
+
+  // Late fee waived note
+  if (due.lateFeeWaived === true) {
+    doc.y = stampY + 35;
+    doc.fillColor('#8a6d3b').font('Helvetica').fontSize(7).text('Late fee waived — historical migration entry.', margin, doc.y, { width: contentWidth, align: 'center' });
+  }
+
+  doc.y = stampY + 45;
+
+  // QR Code section
+  const qrUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/receipts/${encodeURIComponent(receiptNo)}`;
+  try {
+    const qrBuffer = await QRCode.toBuffer(qrUrl, { width: 80, margin: 1 });
+    const qrX = (pageWidth - 80) / 2;
+    doc.image(qrBuffer, qrX, doc.y, { width: 80, height: 80 });
+    doc.y += 85;
+  } catch (e) {
+    doc.moveDown(2);
+  }
+
+  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text('Scan for online copy', margin, doc.y, { width: contentWidth, align: 'center' });
+  doc.moveDown(0.3);
+
+  // Footer
+  drawDashedLine(doc, margin, doc.y, contentWidth);
+  doc.moveDown(0.3);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text(
+    `Computer-generated. Generated on ${formatDate(new Date())}.`,
+    margin,
+    doc.y,
+    { width: contentWidth, align: 'center', lineBreak: false }
+  );
+  doc.moveDown(0.2);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(6).text(
+    'Authorised signature',
+    margin,
+    doc.y,
+    { width: contentWidth, align: 'center', lineBreak: false }
   );
 
-  if (due.lateFeeWaived === true) {
-    doc.moveDown(0.5);
-    doc.fontSize(9).fillColor('#8a6d3b').text('Late fee waived — historical migration entry.');
-  }
-
-  doc.moveDown(1);
-  fieldGrid(doc, [
-    { label: 'Payment method', value: METHOD_LABELS[payment.method] || payment.method },
-    { label: 'Transaction / reference', value: payment.providerRef || payment.transaction?.txnNo },
-    { label: 'Bank', value: payment.bankName },
-  ]);
-
-  if (payment.senderNumber) {
-    fieldGrid(doc, [{ label: 'Sender number', value: payment.senderNumber }]);
-  }
-
-  if (payment.note) {
-    doc.moveDown(0.3);
-    doc.fillColor(MUTED).font('Helvetica').fontSize(8).text('NOTE');
-    doc.fillColor(INK).font('Helvetica').fontSize(10).text(payment.note, { width: 495 });
-  }
-
-  drawFooter(doc);
   return done;
 }
 

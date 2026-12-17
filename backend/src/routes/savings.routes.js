@@ -27,6 +27,9 @@ import memberSavingsAccountRoutes from './member-savings-account.routes.js';
 
 const router = Router();
 
+// Public receipt verification (no auth required)
+router.get('/receipts/:receiptNo', savingsController.publicReceipt);
+
 router.use(authenticate);
 
 // Member self-service (linked member portal accounts)

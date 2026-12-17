@@ -193,6 +193,72 @@ export const paymentReceipt = asyncHandler(async (req, res) => {
   res.send(buffer);
 });
 
+export const publicReceipt = asyncHandler(async (req, res) => {
+  const { receiptNo } = req.params;
+  const payment = await savingsService.getPaymentByReceiptNo(receiptNo);
+
+  const member = payment.member || {};
+  const due = payment.savingsDue || {};
+  const paidAt = payment.paidAt || payment.confirmedAt || payment.createdAt;
+
+  const formatMoney = (paisa) =>
+    `BDT ${(Number(paisa || 0) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const formatDate = (value) => {
+    if (!value) return '-';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '-';
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  };
+
+  const TYPE_LABELS = {
+    monthly: 'Monthly savings',
+    half_yearly: 'Half-yearly savings',
+    one_time: 'One-time savings',
+  };
+
+  const METHOD_LABELS = {
+    cash: 'Cash',
+    bank_transfer: 'Bank transfer',
+    bkash: 'bKash',
+    nagad: 'Nagad',
+    rocket: 'Rocket',
+    card: 'Card',
+    other: 'Other',
+  };
+
+  res.json({
+    success: true,
+    data: {
+      receiptNo: payment.receiptNo || payment.paymentNo,
+      paymentNo: payment.paymentNo,
+      date: formatDate(paidAt),
+      time: paidAt ? new Date(paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '-',
+      status: payment.status,
+      member: {
+        name: member.fullName,
+        code: member.code,
+        phone: member.phone,
+      },
+      savings: {
+        type: TYPE_LABELS[due.savingsType] || 'Savings deposit',
+        period: due.period || '-',
+        principal: formatMoney(due.principalPaisa ?? payment.amountPaisa),
+        lateFee: formatMoney(due.lateFeePaisa || 0),
+        total: formatMoney(payment.amountPaisa),
+        lateFeeWaived: due.lateFeeWaived === true,
+      },
+      payment: {
+        method: METHOD_LABELS[payment.method] || payment.method,
+        transactionRef: payment.providerRef || payment.transaction?.txnNo || '-',
+        bankName: payment.bankName || '-',
+        senderNumber: payment.senderNumber || '-',
+      },
+      note: payment.note || '',
+    },
+  });
+});
+
 export const verifyPayment = asyncHandler(async (req, res) => {
   const result = await savingsService.verifyPayment(req.params.id, req.body, req.user, req);
   const message = result.status === 'confirmed' ? 'Payment verified and posted.' : 'Payment rejected.';
@@ -373,4 +439,5 @@ export default {
   memberStatementPdf,
   payMonthlySaving,
   getHistoricalDues,
+  publicReceipt,
 };

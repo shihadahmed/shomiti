@@ -922,6 +922,22 @@ export async function getPaymentForActor(id, actor) {
   return payment;
 }
 
+export async function getPaymentByReceiptNo(receiptNo) {
+  const payment = await Payment.findOne({ receiptNo: receiptNo.toUpperCase() })
+    .populate('member', 'fullName code phone')
+    .populate('savingsDue', 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status')
+    .populate('transaction', 'txnNo receiptNo status')
+    .populate('createdBy', 'name')
+    .populate('confirmedBy', 'name');
+  if (!payment) {
+    throw ApiError.notFound('Receipt not found.', 'RECEIPT_NOT_FOUND');
+  }
+  if (payment.status !== 'confirmed') {
+    throw ApiError.conflict('Receipt is only available for confirmed payments.', 'PAYMENT_NOT_CONFIRMED');
+  }
+  return payment;
+}
+
 /** Member-facing payment history (populated with recorder/confirmer names). */
 export async function listMemberPayments(memberId, query = {}) {
   assertObjectId(memberId, 'member');

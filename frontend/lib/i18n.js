@@ -834,6 +834,10 @@ const en = {
   'savings.selectMonth': 'Select Month',
   'savings.selectYear': 'Select Year',
 
+  'receipt.notFound': 'Receipt Not Found',
+  'receipt.notFoundDesc': 'The requested receipt could not be found or is not available.',
+  'receipt.verificationNote': 'This is a verified receipt from Shopnonir Somobai Somitee.',
+
   'dashboard.monthlySavingsReminderTitle': 'Monthly Savings Reminder',
   'dashboard.monthlySavingsReminderDesc': 'You have {count} unpaid monthly savings month(s). Total payable: {amount}. Pay by {date} to avoid the late fee.',
   'dashboard.monthlySavingsLateFee': ' A late fee of {amount} applies to {count} overdue month(s).',
@@ -2523,6 +2527,10 @@ const bn = {
   'savings.noDepositsScheduled': 'এই अवধিতে কোনো জমা নির্ধারিত নেই।',
   'savings.selectMonth': 'মাস নির্বাচন করুন',
   'savings.selectYear': 'বছর নির্বাচন করুন',
+
+  'receipt.notFound': 'রিসিড পাওয়া যায়নি',
+  'receipt.notFoundDesc': 'অনুরোধকৃত রিসিড পাওয়া যায়নি বা উপলব্ধ নয়।',
+  'receipt.verificationNote': 'এটি স্বপ্ননীড় সমবায় সমিতির একটি যাচাইকৃত রিসিড।',
 
   'dashboard.monthlySavingsReminderTitle': 'মাসিক সঞ্চয়ের তাগাদা',
   'dashboard.monthlySavingsReminderDesc': 'আপনার {count} মাসের মাসিক সঞ্চয় বাকি আছে। মোট পরিশোধযোগ্য: {amount}। বিলম্ব ফি এড়াতে {date} তারিখের মধ্যে পরিশোধ করুন।',
