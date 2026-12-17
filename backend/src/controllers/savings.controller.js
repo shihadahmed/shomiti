@@ -190,7 +190,8 @@ export const paymentReceipt = asyncHandler(async (req, res) => {
   const filename = `receipt-${payment.receiptNo || payment.paymentNo}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(buffer);
+  res.setHeader('Content-Length', buffer.length);
+  res.end(buffer);
 });
 
 export const publicReceipt = asyncHandler(async (req, res) => {
@@ -405,7 +406,8 @@ export const memberStatementPdf = asyncHandler(async (req, res) => {
     'Content-Disposition',
     `attachment; filename="statement-${member.code || member._id}.pdf"`,
   );
-  res.send(buffer);
+  res.setHeader('Content-Length', buffer.length);
+  res.end(buffer);
 });
 
 export const getHistoricalDues = asyncHandler(async (req, res) => {
