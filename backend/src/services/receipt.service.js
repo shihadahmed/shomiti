@@ -32,11 +32,15 @@ const TYPE_LABELS = {
   one_time: 'One-time savings',
 };
 
-function money(paisa) {
-  return `BDT ${(Number(paisa || 0) / 100).toLocaleString('en-BD', {
+function amount(paisa) {
+  return (Number(paisa || 0) / 100).toLocaleString('en-BD', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+}
+
+function money(paisa) {
+  return `BDT ${amount(paisa)}`;
 }
 
 function formatDate(value) {
@@ -335,38 +339,92 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
   const doc = new PDFDocument({ size: 'A4', margin: 50 });
   const done = collectPdf(doc);
 
+  const margin = 50;
+  const contentWidth = 495;
+
+  const fromLabel = query.from ? formatDate(query.from) : 'Beginning';
+  const toLabel = query.to ? formatDate(query.to) : 'Today';
   const range = query.from || query.to
-    ? `${query.from ? formatDate(query.from) : 'Beginning'} to ${query.to ? formatDate(query.to) : 'Today'}`
+    ? `${fromLabel} to ${toLabel}`
     : 'All transactions';
 
-  drawHeader(doc, 'Member Savings Statement', range);
+  let y = margin;
 
-  fieldGrid(doc, [
-    { label: 'Member name', value: member.fullName },
-    { label: 'Member ID', value: member.code },
-    { label: 'Phone', value: member.phone },
-  ]);
+  const hasLogo = fs.existsSync(LOGO_PATH);
+  if (hasLogo) {
+    doc.image(LOGO_PATH, margin, y, { fit: [44, 44] });
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(15).text(SOCIETY_NAME, margin + 54, y + 5, { width: contentWidth - 54 });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(SOCIETY_ADDRESS, margin + 54, y + 25, { width: contentWidth - 54 });
+    y += 52;
+  } else {
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(18).text(SOCIETY_NAME, margin, y, { width: contentWidth, align: 'center' });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(SOCIETY_ADDRESS, margin, y + 23, { width: contentWidth, align: 'center' });
+    y += 44;
+  }
+
+  doc.strokeColor(BRAND).lineWidth(2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
+  y += 14;
+
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(13).text('Savings Statement', margin, y, { width: contentWidth });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Statement Period: ${range}`, margin, y + 17, { width: contentWidth });
+  y += 38;
+
+  const infoBoxHeight = 62;
+  doc.roundedRect(margin, y, contentWidth, infoBoxHeight, 6).fillAndStroke('#ffffff', LINE);
+
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('MEMBER INFORMATION', margin + 12, y + 10);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER NAME', margin + 12, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.fullName || '-', margin + 12, y + 34, { width: 138, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER ID', margin + 160, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.code || '-', margin + 160, y + 34, { width: 75, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('PHONE', margin + 245, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.phone || '-', margin + 245, y + 34, { width: 95, lineBreak: false, ellipsis: true });
+
+  doc.strokeColor(LINE).lineWidth(0.75).moveTo(margin + 352, y + 10).lineTo(margin + 352, y + infoBoxHeight - 10).stroke();
+
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('STATEMENT PERIOD', margin + 364, y + 10);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('FROM', margin + 364, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(fromLabel, margin + 364, y + 34, { width: 55, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('TO', margin + 430, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(toLabel, margin + 430, y + 34, { width: 55, lineBreak: false, ellipsis: true });
+
+  y += infoBoxHeight + 12;
 
   const summary = statement.summary || { totalCredit: 0, totalDebit: 0, balance: 0 };
-  fieldGrid(doc, [
-    { label: 'Total credit', value: money(summary.totalCredit) },
-    { label: 'Total debit', value: money(summary.totalDebit) },
-    { label: 'Net balance', value: money(summary.balance) },
-  ]);
+  const summaryBoxes = [
+    { label: 'TOTAL CREDIT', value: money(summary.totalCredit), color: '#047857' },
+    { label: 'TOTAL DEBIT', value: money(summary.totalDebit), color: '#b91c1c' },
+    { label: 'NET BALANCE', value: money(summary.balance), color: BRAND },
+  ];
+  const summaryGap = 10;
+  const summaryWidth = (contentWidth - summaryGap * 2) / 3;
+  summaryBoxes.forEach((box, index) => {
+    const x = margin + index * (summaryWidth + summaryGap);
+    doc.roundedRect(x, y, summaryWidth, 48, 6).fillAndStroke(SURFACE, '#99f6e4');
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5).text(box.label, x + 10, y + 10, { width: summaryWidth - 20 });
+    doc.fillColor(box.color).font('Helvetica-Bold').fontSize(11.5).text(box.value, x + 10, y + 24, { width: summaryWidth - 20, lineBreak: false, ellipsis: true });
+  });
+  y += 48 + 16;
 
-  const rows = [...(statement.items || [])].reverse().map((item) => ({
-    date: formatDate(item.createdAt),
-    txnNo: item.txnNo || '-',
-    type: String(item.type || '').replace('_', ' '),
-    description: item.note || item.savingsDue?.dueNo || '-',
-    credit: ['deposit', 'interest', 'adjustment'].includes(item.type)
-      ? money(item.amountPaisa)
-      : '-',
-    debit: ['withdrawal', 'fee'].includes(item.type)
-      ? money(item.amountPaisa)
-      : '-',
-  }));
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('TRANSACTION DETAILS', margin, y, { lineBreak: false });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
+  y += 14;
 
+  const rows = [...(statement.items || [])].reverse().map((item) => {
+    const isCredit = ['deposit', 'interest', 'adjustment'].includes(item.type);
+    const isDebit = ['withdrawal', 'fee'].includes(item.type);
+    return {
+      date: formatDate(item.createdAt),
+      txnNo: item.txnNo || '-',
+      type: String(item.type || '').replace(/_/g, ' '),
+      description: item.note || item.savingsDue?.dueNo || '-',
+      credit: isCredit ? amount(item.amountPaisa) : '-',
+      debit: isDebit ? amount(item.amountPaisa) : '-',
+      balance: item.balanceAfterPaisa != null ? amount(item.balanceAfterPaisa) : '-',
+    };
+  });
+
+  doc.y = y;
   if (!rows.length) {
     doc.moveDown(1);
     doc.fillColor(MUTED).font('Helvetica').fontSize(10).text('No transactions found for the selected period.');
@@ -374,12 +432,13 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
     drawTable(
       doc,
       [
-        { key: 'date', label: 'DATE', width: 65 },
-        { key: 'txnNo', label: 'TRANSACTION', width: 85 },
-        { key: 'type', label: 'TYPE', width: 70 },
-        { key: 'description', label: 'DESCRIPTION', width: 125 },
-        { key: 'credit', label: 'CREDIT', width: 75, align: 'right' },
-        { key: 'debit', label: 'DEBIT', width: 75, align: 'right' },
+        { key: 'date', label: 'DATE', width: 64 },
+        { key: 'txnNo', label: 'TXN NO', width: 66 },
+        { key: 'type', label: 'TYPE', width: 52 },
+        { key: 'description', label: 'DESCRIPTION', width: 107 },
+        { key: 'credit', label: 'CREDIT', width: 68, align: 'right' },
+        { key: 'debit', label: 'DEBIT', width: 68, align: 'right' },
+        { key: 'balance', label: 'BALANCE', width: 70, align: 'right' },
       ],
       rows,
       { rowHeight: 21 },
