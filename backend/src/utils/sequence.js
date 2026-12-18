@@ -31,59 +31,158 @@ export async function nextSequence(key, { retries = 3 } = {}) {
   throw new Error(`Counter "${key}" could not be allocated`);
 }
 
-/** Formats a document number such as MEM-2026-0001. */
-export function formatDocNo(prefix, sequence, date = new Date(), pad = 4) {
-  const year = new Date(date).getFullYear();
-  return `${prefix}-${year}-${String(sequence).padStart(pad, '0')}`;
-}
-
-export async function nextDocNo(prefix, key, options = {}) {
-  const sequence = await nextSequence(key);
-  return formatDocNo(prefix, sequence, options.date, options.pad);
-}
-
-/** Member codes map years onto letters starting at A for 2024. */
-export const MEMBER_CODE_BASE_YEAR = 2024;
-const MONTH_LETTERS = 'ABCDEFGHIJKL';
-const MEMBER_CODE_MAX_SEQUENCE = 9999;
-
-/** Year letter for a date: 2024 => A, 2025 => B, 2026 => C, ... */
-export function memberYearLetter(date = new Date()) {
-  return String.fromCharCode(65 + (new Date(date).getFullYear() - MEMBER_CODE_BASE_YEAR));
-}
-
-/** Month letter for a date: Jan => A, Nov => K, Dec => L. */
-export function memberMonthLetter(date = new Date()) {
-  return MONTH_LETTERS[new Date(date).getMonth()];
-}
-
-/** Formats a six-character member code, e.g. C0001K for November 2026. */
-export function formatMemberCode(sequence, date = new Date()) {
-  return `${memberYearLetter(date)}${String(sequence).padStart(4, '0')}${memberMonthLetter(date)}`;
+/**
+ * Member Code: S01, S02, ... (global counter, zero-padded 2 digits)
+ * Counter key: member-code
+ */
+export async function nextMemberCode() {
+  const sequence = await nextSequence('member-code');
+  if (sequence > 99) {
+    throw new Error('Member code sequence overflow (max 99).');
+  }
+  return `S${String(sequence).padStart(2, '0')}`;
 }
 
 /**
- * Allocates the next member code for the month `date` falls in.
- *
- * The sequence restarts at 0001 each month and is incremented atomically by
- * MongoDB, so concurrent signups can never receive the same code.
+ * Per-member transaction sequence: T{memberCode}N{seq}
+ * Counter key: txn:{memberCode}
  */
-export async function nextMemberCode(date = new Date()) {
-  const at = new Date(date);
-  const key = `member-code:${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}`;
+export async function nextMemberTxnSeq(memberCode) {
+  const key = `txn:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberTxnNo(memberCode, sequence) {
+  return `T${memberCode.toUpperCase()}N${sequence}`;
+}
+
+/**
+ * Per-member receipt sequence: R{memberCode}-DP{seq}
+ * Counter key: receipt:{memberCode}
+ */
+export async function nextMemberReceiptSeq(memberCode) {
+  const key = `receipt:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberReceiptNo(memberCode, sequence) {
+  return `R${memberCode.toUpperCase()}-DP${sequence}`;
+}
+
+/**
+ * Per-member savings account sequence: S{memberCode}N{seq}
+ * Counter key: sav:{memberCode}
+ */
+export async function nextMemberSavingsAccountSeq(memberCode) {
+  const key = `sav:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberSavingsAccountNo(memberCode, sequence) {
+  return `S${memberCode.toUpperCase()}N${sequence}`;
+}
+
+/**
+ * Per-member payment sequence: P{memberCode}N{seq}
+ * Counter key: pay:{memberCode}
+ */
+export async function nextMemberPaymentSeq(memberCode) {
+  const key = `pay:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberPaymentNo(memberCode, sequence) {
+  return `P${memberCode.toUpperCase()}N${sequence}`;
+}
+
+/**
+ * Per-member savings due sequence: D{memberCode}N{seq}
+ * Counter key: due:{memberCode}
+ */
+export async function nextMemberDueSeq(memberCode) {
+  const key = `due:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberDueNo(memberCode, sequence) {
+  return `D${memberCode.toUpperCase()}N${sequence}`;
+}
+
+/**
+ * Monthly expense sequence: X{YY}{MM}N{seq}
+ * Counter key: exp:{YYMM}
+ */
+export async function nextExpenseSeq(date = new Date()) {
+  const d = new Date(date);
+  const yy = String(d.getFullYear()).slice(-2);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const key = `exp:${yy}${mm}`;
   const sequence = await nextSequence(key);
-  if (sequence > MEMBER_CODE_MAX_SEQUENCE) {
-    throw new Error(`Member code sequence overflow for "${key}".`);
+  return `X${yy}${mm}N${sequence}`;
+}
+
+/**
+ * Monthly journal entry sequence: J{YY}{MM}N{seq}
+ * Counter key: jv:{YYMM}
+ */
+export async function nextJournalEntrySeq(date = new Date()) {
+  const d = new Date(date);
+  const yy = String(d.getFullYear()).slice(-2);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const key = `jv:${yy}${mm}`;
+  const sequence = await nextSequence(key);
+  return `J${yy}${mm}N${sequence}`;
+}
+
+/**
+ * Global scheme enrollment sequence: ENR{seq} (zero-padded 2 digits)
+ * Counter key: enr
+ */
+export async function nextEnrollmentNo() {
+  const sequence = await nextSequence('enr');
+  if (sequence > 99) {
+    throw new Error('Scheme enrollment sequence overflow (max 99).');
   }
-  return formatMemberCode(sequence, at);
+  return `ENR${String(sequence).padStart(2, '0')}`;
 }
 
 export default {
   nextSequence,
-  formatDocNo,
-  nextDocNo,
-  memberYearLetter,
-  memberMonthLetter,
-  formatMemberCode,
   nextMemberCode,
+  nextMemberTxnSeq,
+  formatMemberTxnNo,
+  nextMemberReceiptSeq,
+  formatMemberReceiptNo,
+  nextMemberSavingsAccountSeq,
+  formatMemberSavingsAccountNo,
+  nextMemberPaymentSeq,
+  formatMemberPaymentNo,
+  nextMemberDueSeq,
+  formatMemberDueNo,
+  nextExpenseSeq,
+  nextJournalEntrySeq,
+  nextEnrollmentNo,
 };
+
+/**
+ * @deprecated Legacy member code format (C0001K) - kept for migration scripts only.
+ * New format is S01, S02, ...
+ */
+export const MEMBER_CODE_BASE_YEAR = 2024;
+const MONTH_LETTERS = 'ABCDEFGHIJKL';
+const MEMBER_CODE_MAX_SEQUENCE = 9999;
+
+/** @deprecated */
+export function memberYearLetter(date = new Date()) {
+  return String.fromCharCode(65 + (new Date(date).getFullYear() - MEMBER_CODE_BASE_YEAR));
+}
+
+/** @deprecated */
+export function memberMonthLetter(date = new Date()) {
+  return MONTH_LETTERS[new Date(date).getMonth()];
+}
+
+/** @deprecated Formats a six-character member code, e.g. C0001K for November 2026. */
+export function formatMemberCode(sequence, date = new Date()) {
+  return `${memberYearLetter(date)}${String(sequence).padStart(4, '0')}${memberMonthLetter(date)}`;
+}
