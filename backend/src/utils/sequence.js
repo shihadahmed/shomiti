@@ -207,6 +207,6 @@ export function memberMonthLetter(date = new Date()) {
 }
 
 /** @deprecated Formats a six-character member code, e.g. C0001K for November 2026. */
-export function formatMemberCode(sequence, date = new Date()) {
+export function formatLegacyMemberCode(sequence, date = new Date()) {
   return `${memberYearLetter(date)}${String(sequence).padStart(4, '0')}${memberMonthLetter(date)}`;
 }
