@@ -13,11 +13,11 @@ const SAVINGS_TYPES = [
 ];
 
 const PAYMENT_METHODS = [
+  { value: 'bank_transfer', label: 'method.bank_transfer' },
   { value: 'cash', label: 'method.cash' },
   { value: 'bkash', label: 'method.bkash' },
   { value: 'nagad', label: 'method.nagad' },
   { value: 'rocket', label: 'method.rocket' },
-  { value: 'bank_transfer', label: 'method.bank_transfer' },
 ];
 
 export function ManualEntryModal({
@@ -86,6 +86,14 @@ export function ManualEntryModal({
     return () => {
       active = false;
     };
+  }, [open]);
+
+  // Default payment method to bank_transfer when modal opens
+  useEffect(() => {
+    if (!open) return;
+    if (!form.method || form.method === 'cash') {
+      onChange('method', 'bank_transfer');
+    }
   }, [open]);
 
   // Build year options strictly from database-configured policies (no hardcoded years or arbitrary offsets)
