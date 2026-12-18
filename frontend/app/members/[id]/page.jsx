@@ -164,6 +164,13 @@ export default function MemberProfilePage() {
     return new Date(year, month - 1, dueDay);
   };
 
+  // Due day for sorting and display (memoized for use in timelineEntries and renderSavings)
+  const dueDay = useMemo(() => {
+    const accounts = memberResponse?.accounts || [];
+    const primaryAccount = accounts[0];
+    return Number(activeSettings?.monthlyDueDay || primaryAccount?.scheme?.monthlyDueDay || 20);
+  }, [activeSettings, memberResponse]);
+
   // Merge paid payments (monthly, half_yearly, one_time) + unpaid monthly dues + upcoming 6 months
   const timelineEntries = useMemo(() => {
     const accounts = memberResponse?.accounts || [];
@@ -257,7 +264,7 @@ export default function MemberProfilePage() {
       };
       return getSortDate(a) - getSortDate(b);
     });
-  }, [monthlyData, paymentsData, memberResponse, activeSettings]);
+  }, [monthlyData, paymentsData, memberResponse, activeSettings, dueDay]);
 
   // Automatically set filterFrom to earliest timeline period once loaded
   useEffect(() => {
@@ -478,7 +485,6 @@ export default function MemberProfilePage() {
       Number(timelineEntries[0]?.principalPaisa) ||
       0;
     const monthlyPrincipal = monthlyPrincipalPaisa / 100;
-    const dueDay = Number(activeSettings?.monthlyDueDay || primaryAccount?.scheme?.monthlyDueDay || 20);
     const lateFeePercent = Number(activeSettings?.lateFeePercent || primaryAccount?.scheme?.lateFeePercent || 5);
     const dueDayLabel = `${dueDay}${getOrdinalSuffix(dueDay)} Every Month`;
     const now = new Date();
