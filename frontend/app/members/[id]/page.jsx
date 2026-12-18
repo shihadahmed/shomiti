@@ -57,6 +57,9 @@ export default function MemberProfilePage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [mounted, setMounted] = useState(false);
   const [showAccessModal, setShowAccessModal] = useState(false);
+  const [statementFrom, setStatementFrom] = useState('');
+  const [statementTo, setStatementTo] = useState('');
+  const [downloadingStatement, setDownloadingStatement] = useState(false);
 
   const { data: memberResponse, loading, error, reload } = useApi(
     `/members/${memberId}`,
@@ -161,7 +164,7 @@ export default function MemberProfilePage() {
     return new Date(year, month - 1, dueDay);
   };
 
-  // Merge paid monthly payments (with full details) + unpaid dues + upcoming 6 months
+  // Merge paid payments (monthly, half_yearly, one_time) + unpaid monthly dues + upcoming 6 months
   const timelineEntries = useMemo(() => {
     const accounts = memberResponse?.accounts || [];
     const primaryAccount = accounts[0];
@@ -178,17 +181,19 @@ export default function MemberProfilePage() {
 
     const byPeriod = new Map();
 
-    // 1. Add all confirmed monthly payments with complete payment details
+    // 1. Add all confirmed payments (monthly, half_yearly, one_time) with complete payment details
     const allPayments = paymentsData?.items || [];
     for (const pmt of allPayments) {
       if (pmt.status !== 'confirmed') continue;
       const due = pmt.savingsDue;
       const period = due?.period || pmt.period;
       const savingsType = due?.savingsType || pmt.savingsType || 'monthly';
-      if (!period || savingsType !== 'monthly' || !/^\d{4}-\d{2}$/.test(period)) continue;
+      if (!period || !['monthly', 'half_yearly', 'one_time'].includes(savingsType)) continue;
 
-      byPeriod.set(period, {
+      const key = `${savingsType}-${period}`;
+      byPeriod.set(key, {
         period,
+        savingsType,
         status: 'paid',
         totalPaisa: Number(pmt.amountPaisa || due?.totalDuePaisa || defaultPrincipalPaisa),
         principalPaisa: Number(due?.principalPaisa || pmt.amountPaisa || defaultPrincipalPaisa),
@@ -210,10 +215,12 @@ export default function MemberProfilePage() {
     // 2. Merge unpaid / overdue / current monthly dues
     for (const item of rawUnpaidPeriods) {
       if (!item?.period) continue;
-      const existing = byPeriod.get(item.period);
+      const key = `monthly-${item.period}`;
+      const existing = byPeriod.get(key);
       if (existing && existing.status === 'paid') continue;
-      byPeriod.set(item.period, {
+      byPeriod.set(key, {
         ...item,
+        savingsType: 'monthly',
         totalPaisa: Number(item.totalPaisa ?? item.totalDuePaisa ?? defaultPrincipalPaisa),
         principalPaisa: Number(item.principalPaisa ?? defaultPrincipalPaisa),
         lateFeePaisa: Number(item.lateFeePaisa ?? 0),
@@ -224,9 +231,11 @@ export default function MemberProfilePage() {
     const currentPeriod = new Date().toISOString().slice(0, 7);
     for (let i = 0; i <= 6; i += 1) {
       const futurePeriod = shiftPeriod(currentPeriod, i);
-      if (!byPeriod.has(futurePeriod) && defaultPrincipalPaisa > 0) {
-        byPeriod.set(futurePeriod, {
+      const key = `monthly-${futurePeriod}`;
+      if (!byPeriod.has(key) && defaultPrincipalPaisa > 0) {
+        byPeriod.set(key, {
           period: futurePeriod,
+          savingsType: 'monthly',
           status: i === 0 ? 'due' : 'upcoming',
           totalPaisa: defaultPrincipalPaisa,
           principalPaisa: defaultPrincipalPaisa,
@@ -236,7 +245,11 @@ export default function MemberProfilePage() {
       }
     }
 
-    return Array.from(byPeriod.values()).sort((a, b) => a.period.localeCompare(b.period));
+    return Array.from(byPeriod.values()).sort((a, b) => {
+      const periodA = a.savingsType === 'monthly' ? a.period : (a.savingsType === 'half_yearly' ? a.period.replace('-H', '-') : a.period);
+      const periodB = b.savingsType === 'monthly' ? b.period : (b.savingsType === 'half_yearly' ? b.period.replace('-H', '-') : b.period);
+      return periodA.localeCompare(periodB);
+    });
   }, [monthlyData, paymentsData, memberResponse, activeSettings]);
 
   // Automatically set filterFrom to earliest timeline period once loaded
@@ -304,6 +317,25 @@ export default function MemberProfilePage() {
     );
   }
 
+  const handleDownloadStatement = async () => {
+    if (!memberId || downloadingStatement) return;
+    setDownloadingStatement(true);
+    try {
+      const query = new URLSearchParams();
+      if (statementFrom) query.set('from', statementFrom);
+      if (statementTo) query.set('to', statementTo);
+      const queryString = query.toString();
+      await downloadFile(
+        `/api/savings/members/${memberId}/statement/pdf${queryString ? `?${queryString}` : ''}`,
+        `statement-${member.code || memberId}.pdf`,
+      );
+    } catch {
+      toast.error(tr('payments.downloadFailed'));
+    } finally {
+      setDownloadingStatement(false);
+    }
+  };
+
   const openMemberManualEntry = (selectedPeriod) => {
     const validPeriod =
       typeof selectedPeriod === 'string' && /^\d{4}-\d{2}$/.test(selectedPeriod)
@@ -350,7 +382,7 @@ export default function MemberProfilePage() {
         note: manualEntryForm.note || undefined,
       };
 
-      if (manualEntryForm.savingsType !== 'one_time') {
+      if (manualEntryForm.savingsType === 'monthly') {
         payload.allowPaidOverride = canManualEntry;
       } else {
         payload.amount = Number(manualEntryForm.amount);
@@ -364,8 +396,13 @@ export default function MemberProfilePage() {
       reloadPayments?.({ quiet: true });
       reload?.();
     } catch (err) {
-      setManualEntryError(err?.message || tr('savings.manualEntryFailed'));
-      toast.error(tr('savings.manualEntryFailed'));
+      const fieldErrors = err?.details || err?.errors || {};
+      const fieldErrorMsgs = Object.entries(fieldErrors)
+        .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join(', ') : msgs}`)
+        .join('; ');
+      const errorMsg = fieldErrorMsgs || err?.message || tr('savings.manualEntryFailed');
+      setManualEntryError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setManualEntryLoading(false);
     }
@@ -805,6 +842,11 @@ export default function MemberProfilePage() {
                           <span className="rounded-md bg-brand-100/70 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
                             {periodLabel}
                           </span>
+                          {entry.savingsType === 'half_yearly' && (
+                            <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              {tr('savings.half_yearly')}
+                            </span>
+                          )}
                           {lateFeeAmount && (
                             <span className="text-xs font-medium text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md">
                               {tr('savings.timeline.lateFeeNote', { amount: lateFeeAmount })}
@@ -1126,21 +1168,59 @@ export default function MemberProfilePage() {
   return (
     <AppShell>
       {/* Top Action Bar */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <PageHeader
             title={tr('members.memberProfile')}
             subtitle={tr('members.memberProfileSubtitle')}
           />
         </div>
-        {canManageMembers?.() && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="outline" onClick={() => router.push(`/members/${memberId}/edit`)}>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-40">
+            <label
+              htmlFor="member-statement-from"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-brand-500"
+            >
+              {tr('statement.dateFrom')}
+            </label>
+            <input
+              id="member-statement-from"
+              type="date"
+              value={statementFrom}
+              onChange={(event) => setStatementFrom(event.target.value)}
+              className="input h-10"
+            />
+          </div>
+          <div className="w-40">
+            <label
+              htmlFor="member-statement-to"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-brand-500"
+            >
+              {tr('statement.dateTo')}
+            </label>
+            <input
+              id="member-statement-to"
+              type="date"
+              value={statementTo}
+              onChange={(event) => setStatementTo(event.target.value)}
+              className="input h-10"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            onClick={handleDownloadStatement}
+            disabled={downloadingStatement}
+          >
+            <Icon name="download" className="h-4 w-4 mr-1.5" />
+            {downloadingStatement ? tr('common.loading') : tr('statement.downloadStatementPdf')}
+          </Button>
+          {canManageMembers?.() && (
+            <Button variant="secondary" onClick={() => router.push(`/members/${memberId}/edit`)}>
               <Icon name="pencilLine" className="h-4 w-4 mr-1.5" />
               {tr('common.edit')}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Modern Tabs Navigation */}

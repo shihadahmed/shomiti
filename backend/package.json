@@ -13,6 +13,7 @@
     "migrate:create-members": "node src/scripts/migrate-create-members-for-users.js",
     "migrate:member-codes": "node src/scripts/migrate-member-codes.js",
     "migrate:txn": "node src/scripts/migrate-txn.js",
+    "migrate:ids": "node src/scripts/migrate-ids.js",
     "migrate:fix-roles": "node src/scripts/fix-role-permissions.js",
     "migrate:default-accounts": "node src/scripts/migrate-default-savings-accounts.js",
     "migrate:all-ids": "node src/scripts/migrate-all-ids.js",
@@ -36,7 +37,8 @@
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "nodemailer": "^10.2.1",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "mongodb-memory-server": "^10.2.0",

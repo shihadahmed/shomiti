@@ -221,5 +221,29 @@ describe('member payments and receipts', () => {
     assert.equal(statement.status, 200);
     assert.match(statement.headers['content-type'], /application\/pdf/);
     assert.equal(statement.body.subarray(0, 4).toString(), '%PDF');
+
+    const myStatement = await withAuth(
+      request(app).get('/api/savings/my/statement/pdf'),
+      memberToken,
+    );
+    assert.equal(myStatement.status, 200);
+    assert.match(myStatement.headers['content-type'], /application\/pdf/);
+    assert.equal(myStatement.body.subarray(0, 4).toString(), '%PDF');
+  });
+
+  test('staff can download a statement PDF for a specific member', async () => {
+    const statement = await withAuth(
+      request(app).get(`/api/savings/members/${otherMember._id}/statement/pdf`),
+      adminToken,
+    );
+    assert.equal(statement.status, 200);
+    assert.match(statement.headers['content-type'], /application\/pdf/);
+    assert.equal(statement.body.subarray(0, 4).toString(), '%PDF');
+
+    const forbidden = await withAuth(
+      request(app).get(`/api/savings/members/${otherMember._id}/statement/pdf`),
+      memberToken,
+    );
+    assert.equal(forbidden.status, 403);
   });
 });

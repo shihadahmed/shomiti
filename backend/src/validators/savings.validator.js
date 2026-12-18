@@ -178,6 +178,10 @@ export const memberMonthlyStateRules = [
   param('memberId').isMongoId().withMessage('validation.identifier'),
 ];
 
+export const memberStatementPdfRules = [
+  param('memberId').isMongoId().withMessage('validation.identifier'),
+];
+
 export const createManualEntryRules = [
   body('memberId').isMongoId().withMessage('validation.identifier'),
   body('savingsType').isIn(SAVINGS_TYPE_VALUES).withMessage('validation.enum'),

@@ -31,16 +31,32 @@ export async function nextSequence(key, { retries = 3 } = {}) {
   throw new Error(`Counter "${key}" could not be allocated`);
 }
 
+/** Formats a document number such as MEM-2026-0001 (legacy format). */
+export function formatDocNo(prefix, sequence, date = new Date(), pad = 4) {
+  const year = new Date(date).getFullYear();
+  return `${prefix}-${year}-${String(sequence).padStart(pad, '0')}`;
+}
+
+/** @deprecated Use specific sequence functions instead. */
+export async function nextDocNo(prefix, key, options = {}) {
+  const sequence = await nextSequence(key);
+  return formatDocNo(prefix, sequence, options.date, options.pad);
+}
+
 /**
  * Member Code: S01, S02, ... (global counter, zero-padded 2 digits)
  * Counter key: member-code
  */
+export function formatMemberCode(sequence) {
+  return `S${String(sequence).padStart(2, '0')}`;
+}
+
 export async function nextMemberCode() {
   const sequence = await nextSequence('member-code');
   if (sequence > 99) {
     throw new Error('Member code sequence overflow (max 99).');
   }
-  return `S${String(sequence).padStart(2, '0')}`;
+  return formatMemberCode(sequence);
 }
 
 /**
@@ -58,15 +74,19 @@ export function formatMemberTxnNo(memberCode, sequence) {
 
 /**
  * Per-member receipt sequence: R{memberCode}-DP{seq}
- * Counter key: receipt:{memberCode}
+ * Counter key: receipt:{memberId} (uses member _id for stability)
  */
-export async function nextMemberReceiptSeq(memberCode) {
-  const key = `receipt:${memberCode.toUpperCase()}`;
-  return nextSequence(key);
+export function receiptCounterKey(memberId) {
+  return `receipt:${memberId}`;
 }
 
-export function formatMemberReceiptNo(memberCode, sequence) {
-  return `R${memberCode.toUpperCase()}-DP${sequence}`;
+export function formatReceiptNo(memberCode, sequence) {
+  return `R${String(memberCode).toUpperCase()}-DP${sequence}`;
+}
+
+export async function nextReceiptNo(member) {
+  const sequence = await nextSequence(receiptCounterKey(member._id));
+  return formatReceiptNo(member.code, sequence);
 }
 
 /**
@@ -148,11 +168,15 @@ export async function nextEnrollmentNo() {
 
 export default {
   nextSequence,
+  formatDocNo,
+  nextDocNo,
+  formatMemberCode,
   nextMemberCode,
   nextMemberTxnSeq,
   formatMemberTxnNo,
-  nextMemberReceiptSeq,
-  formatMemberReceiptNo,
+  receiptCounterKey,
+  formatReceiptNo,
+  nextReceiptNo,
   nextMemberSavingsAccountSeq,
   formatMemberSavingsAccountNo,
   nextMemberPaymentSeq,

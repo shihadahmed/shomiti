@@ -528,6 +528,7 @@ const en = {
   'savings.amountTaka': '৳ {amount}',
   'savings.monthly': 'Monthly',
   'savings.half_yearly': 'Half-Yearly',
+  'savings.halfPeriod': 'Half-Year Period',
   'savings.one_time': 'One-Time',
   'savings.transactions': 'Transactions',
   'savings.dueTitle': 'Savings Dues',
@@ -832,6 +833,10 @@ const en = {
   'savings.noDepositsScheduled': 'No deposits scheduled for this period.',
   'savings.selectMonth': 'Select Month',
   'savings.selectYear': 'Select Year',
+
+  'receipt.notFound': 'Receipt Not Found',
+  'receipt.notFoundDesc': 'The requested receipt could not be found or is not available.',
+  'receipt.verificationNote': 'This is a verified receipt from Shopnonir Somobai Somitee.',
 
   'dashboard.monthlySavingsReminderTitle': 'Monthly Savings Reminder',
   'dashboard.monthlySavingsReminderDesc': 'You have {count} unpaid monthly savings month(s). Total payable: {amount}. Pay by {date} to avoid the late fee.',
@@ -1496,6 +1501,7 @@ const en = {
   'statement.dateTo': 'To Date',
   'statement.filter': 'Filter',
   'statement.downloadPdf': 'Download PDF',
+  'statement.downloadStatementPdf': 'Download Statement PDF',
   'statement.noTransactions': 'No transactions found for the selected period.',
 
   // Documents
@@ -2217,6 +2223,7 @@ const bn = {
   'savings.amountTaka': '৳ {amount}',
   'savings.monthly': 'মাসিক',
   'savings.half_yearly': 'আর্ধবার্ষিক',
+  'savings.halfPeriod': 'ষাণ্মাসিক সময়কাল',
   'savings.one_time': 'একবারের',
   'savings.transactions': 'লেনদেন',
   'savings.dueTitle': 'সঞ্চয় বকেয়া',
@@ -2521,6 +2528,10 @@ const bn = {
   'savings.noDepositsScheduled': 'এই अवধিতে কোনো জমা নির্ধারিত নেই।',
   'savings.selectMonth': 'মাস নির্বাচন করুন',
   'savings.selectYear': 'বছর নির্বাচন করুন',
+
+  'receipt.notFound': 'রিসিড পাওয়া যায়নি',
+  'receipt.notFoundDesc': 'অনুরোধকৃত রিসিড পাওয়া যায়নি বা উপলব্ধ নয়।',
+  'receipt.verificationNote': 'এটি স্বপ্ননীড় সমবায় সমিতির একটি যাচাইকৃত রিসিড।',
 
   'dashboard.monthlySavingsReminderTitle': 'মাসিক সঞ্চয়ের তাগাদা',
   'dashboard.monthlySavingsReminderDesc': 'আপনার {count} মাসের মাসিক সঞ্চয় বাকি আছে। মোট পরিশোধযোগ্য: {amount}। বিলম্ব ফি এড়াতে {date} তারিখের মধ্যে পরিশোধ করুন।',
@@ -3163,6 +3174,7 @@ const bn = {
   'statement.dateTo': 'শেষ তারিখ',
   'statement.filter': 'ফিল্টার',
   'statement.downloadPdf': 'পিডিএফ ডাউনলোড',
+  'statement.downloadStatementPdf': 'স্টেটমেন্ট পিডিএফ ডাউনলোড',
   'statement.noTransactions': 'নির্বাচিত সময়ের জন্য কোনো লেনদেন পাওয়া যায়নি।',
 
   // Documents

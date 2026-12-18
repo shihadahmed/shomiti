@@ -190,7 +190,74 @@ export const paymentReceipt = asyncHandler(async (req, res) => {
   const filename = `receipt-${payment.receiptNo || payment.paymentNo}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(buffer);
+  res.setHeader('Content-Length', buffer.length);
+  res.end(buffer);
+});
+
+export const publicReceipt = asyncHandler(async (req, res) => {
+  const { receiptNo } = req.params;
+  const payment = await savingsService.getPaymentByReceiptNo(receiptNo);
+
+  const member = payment.member || {};
+  const due = payment.savingsDue || {};
+  const paidAt = payment.paidAt || payment.confirmedAt || payment.createdAt;
+
+  const formatMoney = (paisa) =>
+    `BDT ${(Number(paisa || 0) / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const formatDate = (value) => {
+    if (!value) return '-';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '-';
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  };
+
+  const TYPE_LABELS = {
+    monthly: 'Monthly savings',
+    half_yearly: 'Half-yearly savings',
+    one_time: 'One-time savings',
+  };
+
+  const METHOD_LABELS = {
+    cash: 'Cash',
+    bank_transfer: 'Bank transfer',
+    bkash: 'bKash',
+    nagad: 'Nagad',
+    rocket: 'Rocket',
+    card: 'Card',
+    other: 'Other',
+  };
+
+  res.json({
+    success: true,
+    data: {
+      receiptNo: payment.receiptNo || payment.paymentNo,
+      paymentNo: payment.paymentNo,
+      date: formatDate(paidAt),
+      time: paidAt ? new Date(paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '-',
+      status: payment.status,
+      member: {
+        name: member.fullName,
+        code: member.code,
+        phone: member.phone,
+      },
+      savings: {
+        type: TYPE_LABELS[due.savingsType] || 'Savings deposit',
+        period: due.period || '-',
+        principal: formatMoney(due.principalPaisa ?? payment.amountPaisa),
+        lateFee: formatMoney(due.lateFeePaisa || 0),
+        total: formatMoney(payment.amountPaisa),
+        lateFeeWaived: due.lateFeeWaived === true,
+      },
+      payment: {
+        method: METHOD_LABELS[payment.method] || payment.method,
+        transactionRef: payment.providerRef || payment.transaction?.txnNo || '-',
+        bankName: payment.bankName || '-',
+        senderNumber: payment.senderNumber || '-',
+      },
+      note: payment.note || '',
+    },
+  });
 });
 
 export const verifyPayment = asyncHandler(async (req, res) => {
@@ -325,21 +392,30 @@ export const memberStatementExport = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
-export const memberStatementPdf = asyncHandler(async (req, res) => {
-  if (!req.user.memberId) {
-    throw ApiError.badRequest('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
-  }
+async function sendMemberStatementPdf(res, memberId, query) {
   const { member, statement } = await savingsService.getStatementPdfData(
-    String(req.user.memberId),
-    req.query,
+    String(memberId),
+    query,
   );
-  const buffer = await buildMemberStatementPdf(member, statement, req.query);
+  const buffer = await buildMemberStatementPdf(member, statement, query);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader(
     'Content-Disposition',
     `attachment; filename="statement-${member.code || member._id}.pdf"`,
   );
-  res.send(buffer);
+  res.setHeader('Content-Length', buffer.length);
+  res.end(buffer);
+}
+
+export const memberStatementPdf = asyncHandler(async (req, res) => {
+  if (!req.user.memberId) {
+    throw ApiError.badRequest('Your account is not linked to a member.', 'MEMBER_NOT_LINKED');
+  }
+  await sendMemberStatementPdf(res, req.user.memberId, req.query);
+});
+
+export const memberStatementPdfForMember = asyncHandler(async (req, res) => {
+  await sendMemberStatementPdf(res, req.params.memberId, req.query);
 });
 
 export const getHistoricalDues = asyncHandler(async (req, res) => {
@@ -371,6 +447,8 @@ export default {
   memberStatement,
   memberStatementExport,
   memberStatementPdf,
+  memberStatementPdfForMember,
   payMonthlySaving,
   getHistoricalDues,
+  publicReceipt,
 };

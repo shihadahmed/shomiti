@@ -20,6 +20,8 @@ import {
   formatMemberPaymentNo,
   nextMemberDueSeq,
   formatMemberDueNo,
+  nextReceiptNo,
+  nextDocNo,
 } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
@@ -589,6 +591,7 @@ export async function paySavingsDue(
   const cleanBankName = payload.bankName ? String(payload.bankName).trim() : undefined;
 
   const businessDate = paidAt || nowInDhaka();
+  const receiptNo = needsOfflineVerification ? undefined : await nextReceiptNo(member);
   const session = await mongoose.startSession();
 
   try {
@@ -600,8 +603,6 @@ export async function paySavingsDue(
 
       const paymentSeq = await nextMemberPaymentSeq(member.code);
       const paymentNo = formatMemberPaymentNo(member.code, paymentSeq);
-      const receiptSeq = await nextMemberReceiptSeq(member.code);
-      const receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
 
       const isCorrection =
         allowPaidOverride &&
@@ -626,7 +627,7 @@ export async function paySavingsDue(
             slipUrl: slip?.url,
             slipPublicId: slip?.publicId || undefined,
             slipMimeType: slip?.mimeType || undefined,
-            receiptNo: needsOfflineVerification ? undefined : receiptNo,
+            receiptNo,
             createdBy: actor._id,
             paidAt: needsOfflineVerification ? (paidAt || undefined) : businessDate,
             confirmedBy: needsOfflineVerification ? undefined : actor._id,
@@ -659,7 +660,7 @@ export async function paySavingsDue(
               ? TRANSACTION_STATUS.PENDING_APPROVAL
               : TRANSACTION_STATUS.POSTED,
             payment: payment._id,
-            receiptNo: needsOfflineVerification ? undefined : receiptNo,
+            receiptNo,
             note: paymentNote,
             idempotencyKey: idempotencyKey || undefined,
             createdBy: actor._id,
@@ -737,6 +738,16 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
     );
   }
 
+  let preGeneratedReceiptNo;
+  if (isApproved) {
+    const pending = await Payment.findById(paymentId).select('status receiptNo member').lean();
+    if (pending && pending.status === PAYMENT_STATUS.PENDING && !pending.receiptNo) {
+      const member = await Member.findById(pending.member).select('_id code').lean();
+      if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+      preGeneratedReceiptNo = await nextReceiptNo(member);
+    }
+  }
+
   const session = await mongoose.startSession();
 
   try {
@@ -782,16 +793,20 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
       pmt.paidAt = effectiveDate;
 
       if (!pmt.receiptNo) {
-        const member = await Member.findById(pmt.member).session(session);
-        const receiptSeq = await nextMemberReceiptSeq(member.code);
-        pmt.receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
+        if (preGeneratedReceiptNo) {
+          pmt.receiptNo = preGeneratedReceiptNo;
+        } else {
+          const member = await Member.findById(pmt.member).session(session);
+          if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+          pmt.receiptNo = await nextReceiptNo(member);
+        }
       }
       await pmt.save({ session });
 
       const txn = await SavingsTransaction.findById(pmt.transaction).session(session);
       if (txn) {
-        await applyPosting({ txn, actor, session, effectiveDate });
         txn.receiptNo = pmt.receiptNo;
+        await applyPosting({ txn, actor, session, effectiveDate });
         await txn.save({ session });
       }
 
@@ -850,8 +865,8 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
   txn.postedAt = effectiveDate;
   if (!txn.receiptNo) {
     const member = await Member.findById(txn.member).session(session);
-    const receiptSeq = await nextMemberReceiptSeq(member.code);
-    txn.receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
+    if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+    txn.receiptNo = await nextReceiptNo(member);
   }
   await txn.save({ session });
 
@@ -941,6 +956,22 @@ export async function getPaymentForActor(id, actor) {
   const ownerId = payment.member?._id || payment.member;
   if (actor?.role === ROLES.MEMBER && String(ownerId) !== String(actor.memberId)) {
     throw ApiError.forbidden('You can only view your own payments.', 'PAYMENT_NOT_OWNED');
+  }
+  return payment;
+}
+
+export async function getPaymentByReceiptNo(receiptNo) {
+  const payment = await Payment.findOne({ receiptNo: receiptNo.toUpperCase() })
+    .populate('member', 'fullName code phone')
+    .populate('savingsDue', 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status')
+    .populate('transaction', 'txnNo receiptNo status')
+    .populate('createdBy', 'name')
+    .populate('confirmedBy', 'name');
+  if (!payment) {
+    throw ApiError.notFound('Receipt not found.', 'RECEIPT_NOT_FOUND');
+  }
+  if (payment.status !== 'confirmed') {
+    throw ApiError.conflict('Receipt is only available for confirmed payments.', 'PAYMENT_NOT_CONFIRMED');
   }
   return payment;
 }

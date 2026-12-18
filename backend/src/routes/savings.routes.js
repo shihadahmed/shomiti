@@ -19,6 +19,7 @@ import {
   listMemberPaymentsRules,
   payMonthlySavingsRules,
   memberMonthlyStateRules,
+  memberStatementPdfRules,
   historicalDuesRules,
 } from '../validators/savings.validator.js';
 import * as savingsController from '../controllers/savings.controller.js';
@@ -26,6 +27,9 @@ import * as settingsController from '../controllers/savings-settings.controller.
 import memberSavingsAccountRoutes from './member-savings-account.routes.js';
 
 const router = Router();
+
+// Public receipt verification (no auth required)
+router.get('/receipts/:receiptNo', savingsController.publicReceipt);
 
 router.use(authenticate);
 
@@ -94,6 +98,7 @@ router.get(
 router.get('/statement', savingsController.memberStatement);
 router.get('/statement/pdf', savingsController.memberStatementPdf);
 router.get('/statement/export', savingsController.memberStatementExport);
+router.get('/my/statement/pdf', savingsController.memberStatementPdf);
 
 // Member monthly savings payment (computed due created at payment time)
 router.post(
@@ -147,6 +152,14 @@ router.get(
   memberMonthlyStateRules,
   validate,
   savingsController.memberMonthlyState,
+);
+
+router.get(
+  '/members/:memberId/statement/pdf',
+  requirePermission('savings.view', 'savings.manual_entry_all'),
+  memberStatementPdfRules,
+  validate,
+  savingsController.memberStatementPdfForMember,
 );
 
 // Dues management

@@ -30,6 +30,9 @@ export default function MySavingsPage() {
 
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [statementFrom, setStatementFrom] = useState('');
+  const [statementTo, setStatementTo] = useState('');
+  const [downloadingStatement, setDownloadingStatement] = useState(false);
 
   const { data, loading, error, reload } = useApi('/savings/my', undefined, {
     enabled: isAuthenticated,
@@ -61,6 +64,25 @@ export default function MySavingsPage() {
   }
 
   if (!isAuthenticated) return null;
+
+  const handleDownloadStatement = async () => {
+    if (downloadingStatement) return;
+    setDownloadingStatement(true);
+    try {
+      const query = new URLSearchParams();
+      if (statementFrom) query.set('from', statementFrom);
+      if (statementTo) query.set('to', statementTo);
+      const queryString = query.toString();
+      await downloadFile(
+        `/api/savings/my/statement/pdf${queryString ? `?${queryString}` : ''}`,
+        'statement.pdf',
+      );
+    } catch {
+      toast.error(tr('payments.downloadFailed'));
+    } finally {
+      setDownloadingStatement(false);
+    }
+  };
 
   const dashboard = data || {};
   const accounts = dashboard.accounts || [];
@@ -96,6 +118,47 @@ export default function MySavingsPage() {
           </Link>
         </div>
       </div>
+
+      {/* Statement PDF Download */}
+      <section className="mb-6 rounded-2xl border border-brand-200/80 bg-white p-4 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="w-full sm:w-40">
+              <label htmlFor="statement-from" className="mb-1.5 block text-xs font-medium text-brand-600">
+                {tr('statement.dateFrom')}
+              </label>
+              <input
+                id="statement-from"
+                type="date"
+                value={statementFrom}
+                onChange={(event) => setStatementFrom(event.target.value)}
+                className="input h-10"
+              />
+            </div>
+            <div className="w-full sm:w-40">
+              <label htmlFor="statement-to" className="mb-1.5 block text-xs font-medium text-brand-600">
+                {tr('statement.dateTo')}
+              </label>
+              <input
+                id="statement-to"
+                type="date"
+                value={statementTo}
+                onChange={(event) => setStatementTo(event.target.value)}
+                className="input h-10"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadStatement}
+            disabled={downloadingStatement}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Icon name="download" className="h-4 w-4" />
+            {downloadingStatement ? tr('common.loading') : tr('statement.downloadStatementPdf')}
+          </button>
+        </div>
+      </section>
 
       {/* Summary Stats */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
