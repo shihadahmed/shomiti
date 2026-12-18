@@ -246,9 +246,16 @@ export default function MemberProfilePage() {
     }
 
     return Array.from(byPeriod.values()).sort((a, b) => {
-      const periodA = a.savingsType === 'monthly' ? a.period : (a.savingsType === 'half_yearly' ? a.period.replace('-H', '-') : a.period);
-      const periodB = b.savingsType === 'monthly' ? b.period : (b.savingsType === 'half_yearly' ? b.period.replace('-H', '-') : b.period);
-      return periodA.localeCompare(periodB);
+      // Sort by actual payment date for paid entries, due date for unpaid/upcoming
+      const getSortDate = (entry) => {
+        if (entry.status === 'paid' && entry.paidAt) {
+          return new Date(entry.paidAt).getTime();
+        }
+        // For unpaid/upcoming, use due date based on period and due day
+        const dueDate = getDueDate(entry.period, dueDay);
+        return dueDate ? dueDate.getTime() : 0;
+      };
+      return getSortDate(a) - getSortDate(b);
     });
   }, [monthlyData, paymentsData, memberResponse, activeSettings]);
 
