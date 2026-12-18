@@ -296,8 +296,8 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
   doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
   y += 14;
 
-  // Process rows: sort by actual payment date ascending
-  const rows = [...items]
+  // Process rows: sort by actual payment date ascending, then recalculate running balance
+  const sortedItems = [...items]
     .map((item) => {
       const paymentDate = getPaymentDate(item);
       const isCredit = ['deposit', 'interest', 'adjustment'].includes(item.type);
@@ -312,11 +312,33 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
         period: formatPeriod(item.savingsDue?.period),
         credit: isCredit ? amount(item.amountPaisa) : '-',
         debit: isDebit ? amount(item.amountPaisa) : '-',
-        balance: item.balanceAfterPaisa != null ? amount(item.balanceAfterPaisa) : '-',
+        isCredit,
+        isDebit,
+        amountPaisa: Number(item.amountPaisa || 0),
       };
     })
-    .sort((a, b) => new Date(a.paymentDate) - new Date(b.paymentDate))
-    .map(({ paymentDate, ...rest }) => rest); // Remove paymentDate from final output
+    .sort((a, b) => new Date(a.paymentDate) - new Date(b.paymentDate));
+
+  // Recalculate running balance in chronological order
+  // Start from 0 (net change during the statement period)
+  let runningBalancePaisa = 0;
+  const rows = sortedItems.map((item) => {
+    if (item.isCredit) {
+      runningBalancePaisa += item.amountPaisa;
+    } else if (item.isDebit) {
+      runningBalancePaisa -= item.amountPaisa;
+    }
+    return {
+      date: item.date,
+      txnNo: item.txnNo,
+      type: item.type,
+      spReceiptNo: item.spReceiptNo,
+      period: item.period,
+      credit: item.credit,
+      debit: item.debit,
+      balance: amount(runningBalancePaisa),
+    };
+  });
 
   doc.y = y;
   if (!rows.length) {
@@ -326,7 +348,7 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
     drawTable(
       doc,
       [
-        { key: 'date', label: 'DATE', width: 58 },
+        { key: 'date', label: 'DATE', width: 72 },
         { key: 'txnNo', label: 'TXN NO', width: 54 },
         { key: 'type', label: 'METHOD', width: 64 },
         { key: 'spReceiptNo', label: 'SP RECEIPT NO', width: 95 },
