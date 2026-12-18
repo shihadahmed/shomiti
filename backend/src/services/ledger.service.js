@@ -1,7 +1,7 @@
 import LedgerAccount from '../models/LedgerAccount.js';
 import JournalEntry from '../models/JournalEntry.js';
 import ApiError from '../utils/ApiError.js';
-import { nextDocNo } from '../utils/sequence.js';
+import { nextJournalEntrySeq } from '../utils/sequence.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
 
 export const CHART_OF_ACCOUNTS = Object.freeze([
@@ -91,7 +91,7 @@ export async function postJournal({
     );
   }
 
-  const entryNo = await nextDocNo('JV', 'journal-entry', { date: numberingDate });
+  const entryNo = await nextJournalEntrySeq(numberingDate);
 
   const [entry] = await JournalEntry.create(
     [
