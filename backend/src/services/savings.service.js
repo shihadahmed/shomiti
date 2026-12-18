@@ -9,7 +9,18 @@ import Payment from '../models/Payment.js';
 import SavingsScheme from '../models/SavingsScheme.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
-import { nextDocNo } from '../utils/sequence.js';
+import {
+  nextMemberTxnSeq,
+  formatMemberTxnNo,
+  nextMemberReceiptSeq,
+  formatMemberReceiptNo,
+  nextMemberSavingsAccountSeq,
+  formatMemberSavingsAccountNo,
+  nextMemberPaymentSeq,
+  formatMemberPaymentNo,
+  nextMemberDueSeq,
+  formatMemberDueNo,
+} from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
 import { parseDhakaDateInput, dhakaCalendarDate } from '../utils/dhaka-date.js';
@@ -358,7 +369,8 @@ export async function ensureSavingsDue(
     return existing;
   }
 
-  const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
+  const dueSeq = await nextMemberDueSeq(member.code);
+  const dueNo = formatMemberDueNo(member.code, dueSeq);
 
   const [due] = await SavingsDue.create(
     [
@@ -550,7 +562,8 @@ export async function paySavingsDue(
       ]);
     }
 
-    const accountNo = await nextDocNo('SAV', 'savings-account', { date: new Date() });
+    const savSeq = await nextMemberSavingsAccountSeq(member.code);
+    const accountNo = formatMemberSavingsAccountNo(member.code, savSeq);
     [account] = await SavingsAccount.create([
       {
         accountNo,
@@ -585,8 +598,10 @@ export async function paySavingsDue(
         if (duplicate) return { payment: duplicate, duplicate: true };
       }
 
-      const paymentNo = await nextDocNo('PAY', 'payment', { date: nowInDhaka() });
-      const receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
+      const paymentSeq = await nextMemberPaymentSeq(member.code);
+      const paymentNo = formatMemberPaymentNo(member.code, paymentSeq);
+      const receiptSeq = await nextMemberReceiptSeq(member.code);
+      const receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
 
       const isCorrection =
         allowPaidOverride &&
@@ -622,7 +637,11 @@ export async function paySavingsDue(
         { session },
       );
 
-      const txnNo = await nextDocNo('TXN', 'savings-txn', { date: nowInDhaka() });
+      // Generate per-member transaction number: T{member.code}N{seq}
+      const memberCode = member.code;
+      const txnSeq = await nextMemberTxnSeq(memberCode);
+      const txnNo = formatMemberTxnNo(memberCode, txnSeq);
+
       const [txn] = await SavingsTransaction.create(
         [
           {
@@ -763,7 +782,9 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
       pmt.paidAt = effectiveDate;
 
       if (!pmt.receiptNo) {
-        pmt.receiptNo = await nextDocNo('RCP', 'receipt', { date: nowInDhaka() });
+        const member = await Member.findById(pmt.member).session(session);
+        const receiptSeq = await nextMemberReceiptSeq(member.code);
+        pmt.receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
       }
       await pmt.save({ session });
 
@@ -828,7 +849,9 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
   txn.postedBy = actor._id;
   txn.postedAt = effectiveDate;
   if (!txn.receiptNo) {
-    txn.receiptNo = await nextDocNo('RCP', 'receipt', { date: effectiveDate });
+    const member = await Member.findById(txn.member).session(session);
+    const receiptSeq = await nextMemberReceiptSeq(member.code);
+    txn.receiptNo = formatMemberReceiptNo(member.code, receiptSeq);
   }
   await txn.save({ session });
 
@@ -1082,7 +1105,9 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
       const lateFeePercent = rules.lateFeePercent;
       const totalDuePaisa = effectivePrincipalPaisa + lateFeePaisa;
 
-      const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
+      const member = await Member.findById(memberId);
+      const dueSeq = await nextMemberDueSeq(member.code);
+      const dueNo = formatMemberDueNo(member.code, dueSeq);
 
       [due] = await SavingsDue.create([{
         dueNo,
@@ -1207,7 +1232,9 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     const lateFeePaisa = 0;
     const totalDuePaisa = principalPaisa + lateFeePaisa;
 
-    const dueNo = await nextDocNo('DUE', 'savings-due', { date: dueDate });
+    const member = await Member.findById(memberId);
+    const dueSeq = await nextMemberDueSeq(member.code);
+    const dueNo = formatMemberDueNo(member.code, dueSeq);
 
     [due] = await SavingsDue.create([{
       dueNo,
