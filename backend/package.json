@@ -12,8 +12,10 @@
     "migrate:create-users": "node src/scripts/migrate-create-users-for-members.js",
     "migrate:create-members": "node src/scripts/migrate-create-members-for-users.js",
     "migrate:member-codes": "node src/scripts/migrate-member-codes.js",
+    "migrate:txn": "node src/scripts/migrate-txn.js",
     "migrate:fix-roles": "node src/scripts/fix-role-permissions.js",
     "migrate:default-accounts": "node src/scripts/migrate-default-savings-accounts.js",
+    "migrate:all-ids": "node src/scripts/migrate-all-ids.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "engines": {
