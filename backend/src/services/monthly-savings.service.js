@@ -11,7 +11,7 @@ import {
   getSavingsSettings,
   settingsRules,
 } from './savings-settings.service.js';
-import { nextDocNo } from '../utils/sequence.js';
+import { nextMemberDueSeq, formatMemberDueNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { paySavingsDue } from './savings.service.js';
 import { nowInDhaka } from './savings.service.js';
@@ -362,6 +362,8 @@ export async function getAllMonthlySavingsStates(memberId, { now = new Date(), r
  */
 export async function syncMonthlyDue(memberId, period, actor, req, { now = new Date(), session = null, accountId, allowPaidOverride = false, isManualEntry = false } = {}) {
   assertObjectId(memberId, 'member');
+  const member = await Member.findById(memberId);
+  if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
   // Fetch all account states using the period's year config for the specific account
   const states = await getAllMonthlySavingsStates(memberId, { now, period, accountId });
   let accountState = states.find((s) => s.accountId === accountId);
@@ -474,7 +476,7 @@ export async function syncMonthlyDue(memberId, period, actor, req, { now = new D
       {
         $set: { principalPaisa, lateFeePaisa, lateFeePercent, totalDuePaisa, dueDate, status },
         $setOnInsert: {
-          dueNo: await nextDocNo('DUE', 'savings-due', { date: dueDate }),
+          dueNo: formatMemberDueNo(member.code, await nextMemberDueSeq(member.code)),
           member: memberId,
           savingsAccount: savingsAccountId,
           savingsType: SAVINGS_TYPES.MONTHLY,
