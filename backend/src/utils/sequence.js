@@ -74,7 +74,20 @@ export function formatMemberTxnNo(memberCode, sequence) {
 
 /**
  * Per-member receipt sequence: R{memberCode}-DP{seq}
- * Counter key: receipt:{memberId} (uses member _id for stability)
+ * Counter key: receipt:{memberCode}
+ */
+export async function nextMemberReceiptSeq(memberCode) {
+  const key = `receipt:${memberCode.toUpperCase()}`;
+  return nextSequence(key);
+}
+
+export function formatMemberReceiptNo(memberCode, sequence) {
+  return `R${memberCode.toUpperCase()}-DP${sequence}`;
+}
+
+/**
+ * Per-member receipt sequence using member _id for stability: R{memberCode}-DP{seq}
+ * Counter key: receipt:{memberId}
  */
 export function receiptCounterKey(memberId) {
   return `receipt:${memberId}`;
@@ -174,6 +187,8 @@ export default {
   nextMemberCode,
   nextMemberTxnSeq,
   formatMemberTxnNo,
+  nextMemberReceiptSeq,
+  formatMemberReceiptNo,
   receiptCounterKey,
   formatReceiptNo,
   nextReceiptNo,
