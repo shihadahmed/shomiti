@@ -4,7 +4,7 @@ import Payment from '../models/Payment.js';
 import SavingsAccount from '../models/SavingsAccount.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
-import { nextDocNo } from '../utils/sequence.js';
+import { nextExpenseSeq } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { toPaisa } from '../utils/money.js';
 import { parseDhakaDateInput, dhakaCalendarDate } from '../utils/dhaka-date.js';
@@ -73,7 +73,7 @@ export async function createExpense(payload, actor, req) {
     throw ApiError.badRequest('Expense date cannot be in the future.', 'INVALID_EXPENSE_DATE');
   }
 
-  const expenseNo = await nextDocNo('EXP', 'expense');
+  const expenseNo = await nextExpenseSeq(parsedExpenseDate);
   const expense = await Expense.create({
     expenseNo,
     title: payload.title,
