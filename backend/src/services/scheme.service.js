@@ -4,7 +4,7 @@ import SchemeEnrollment from '../models/SchemeEnrollment.js';
 import Member from '../models/Member.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
-import { nextDocNo } from '../utils/sequence.js';
+import { nextEnrollmentNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { BUSINESS_RULES, MEMBER_STATUS, SAVINGS_TYPES } from '../config/constants.js';
 
@@ -119,7 +119,7 @@ export async function enrollMember({ memberId, schemeId, startDate }, actor, req
   }
 
   const start = startDate ? new Date(startDate) : new Date();
-  const enrollmentNo = await nextDocNo('ENR', 'scheme-enrollment');
+  const enrollmentNo = await nextEnrollmentNo();
 
   const enrollment = await SchemeEnrollment.create({
     enrollmentNo,
