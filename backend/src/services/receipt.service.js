@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
+import { PAYMENT_METHOD_LABELS, SAVINGS_TYPE_LABELS } from '../config/constants.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +19,7 @@ const SURFACE = '#f0fdfa';
 
 const METHOD_LABELS = {
   cash: 'Cash',
-  bank_transfer: 'Bank transfer',
+  bank_transfer: 'Bank Transfer',
   bkash: 'bKash',
   nagad: 'Nagad',
   rocket: 'Rocket',
@@ -53,6 +54,46 @@ function formatDate(value) {
     year: 'numeric',
     timeZone: 'Asia/Dhaka',
   });
+}
+
+/**
+ * Get the actual payment date for a transaction item.
+ * Priority: paidAt (from savingsDue) -> postedAt -> confirmedAt -> createdAt
+ */
+function getPaymentDate(item) {
+  return item.savingsDue?.paidAt || item.postedAt || item.confirmedAt || item.createdAt;
+}
+
+/**
+ * Format payment method label for display.
+ */
+function formatMethodLabel(method) {
+  if (!method) return '-';
+  const label = PAYMENT_METHOD_LABELS[method];
+  if (label && typeof label === 'object' && label.en) {
+    return label.en;
+  }
+  if (typeof label === 'string') {
+    return label;
+  }
+  return METHOD_LABELS[method] || method;
+}
+
+/**
+ * Format period for display (e.g., "2026-01" -> "Jan 2026", "2026-H1" -> "2026-H1")
+ */
+function formatPeriod(period) {
+  if (!period) return '-';
+  // Handle "YYYY-MM" format
+  const monthMatch = period.match(/^(\d{4})-(\d{2})$/);
+  if (monthMatch) {
+    const year = monthMatch[1];
+    const month = parseInt(monthMatch[2], 10);
+    const date = new Date(year, month - 1, 1);
+    return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  }
+  // Handle "YYYY-H1"/"YYYY-H2" or other formats
+  return period;
 }
 
 function collectPdf(doc) {
@@ -102,16 +143,18 @@ function drawTable(doc, columns, rows, options = {}) {
   const tableWidth = 495;
   const rowHeight = options.rowHeight || 22;
   const headerHeight = 24;
+  const cellPadding = 6;
 
   const drawHead = () => {
     const y = doc.y;
     doc.rect(startX, y, tableWidth, headerHeight).fill(SURFACE);
     doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8);
-    let x = startX + 6;
+    let x = startX + cellPadding;
     columns.forEach((column) => {
       doc.text(column.label, x, y + 8, {
-        width: column.width - 12,
+        width: column.width - cellPadding * 2,
         align: column.align || 'left',
+        lineBreak: false,
       });
       x += column.width;
     });
@@ -121,66 +164,185 @@ function drawTable(doc, columns, rows, options = {}) {
   drawHead();
 
   rows.forEach((row, rowIndex) => {
+    // Check if we need a new page
     if (doc.y + rowHeight > doc.page.height - 80) {
       doc.addPage();
       drawHead();
     }
     const y = doc.y;
+    
+    // Alternate row background
     if (rowIndex % 2 === 1) {
       doc.rect(startX, y, tableWidth, rowHeight).fill('#f9fafb');
     }
+    
     doc.fillColor(INK).font('Helvetica').fontSize(8);
-    let x = startX + 6;
+    let x = startX + cellPadding;
     columns.forEach((column) => {
-      doc.text(String(row[column.key] ?? '-'), x, y + 7, {
-        width: column.width - 12,
+      const value = String(row[column.key] ?? '-');
+      doc.text(value, x, y + (rowHeight - 8) / 2, {
+        width: column.width - cellPadding * 2,
         align: column.align || 'left',
         lineBreak: false,
         ellipsis: true,
       });
       x += column.width;
     });
+    
     doc.y = y + rowHeight;
     doc.strokeColor('#f3f4f6').lineWidth(0.5).moveTo(startX, doc.y).lineTo(startX + tableWidth, doc.y).stroke();
   });
 }
 
 function drawFooter(doc) {
-  const y = doc.page.height - 72;
+  const y = doc.page.height - 50;
   doc.strokeColor(LINE).lineWidth(0.5).moveTo(50, y).lineTo(545, y).stroke();
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text(
-    `Computer-generated document. Generated on ${formatDate(new Date())}.`,
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text(
+    `Generated on ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' })}`,
     50,
     y + 6,
-    { width: 330, lineBreak: false },
-  );
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text(
-    'Authorised signature',
-    420,
-    y + 6,
-    { width: 125, align: 'right', lineBreak: false },
+    { width: 495, align: 'center' },
   );
 }
 
-function drawDashedLine(doc, x, y, width, dashLength = 4, gapLength = 4) {
-  doc.strokeColor(LINE).lineWidth(1);
-  let currentX = x;
-  while (currentX < x + width) {
-    const endX = Math.min(currentX + dashLength, x + width);
-    doc.moveTo(currentX, y).lineTo(endX, y).stroke();
-    currentX += dashLength + gapLength;
+export async function buildMemberStatementPdf(member, statement, query = {}) {
+  const doc = new PDFDocument({ size: 'A4', margin: 50 });
+  const done = collectPdf(doc);
+
+  const margin = 50;
+  const contentWidth = 495;
+
+  const fromLabel = query.from ? formatDate(query.from) : 'Beginning';
+  const toLabel = query.to ? formatDate(query.to) : 'Today';
+  const range = query.from || query.to
+    ? `${fromLabel} to ${toLabel}`
+    : 'All transactions';
+
+  let y = margin;
+
+  const hasLogo = fs.existsSync(LOGO_PATH);
+  if (hasLogo) {
+    doc.image(LOGO_PATH, margin, y, { fit: [44, 44] });
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(15).text(SOCIETY_NAME, margin + 54, y + 5, { width: contentWidth - 54 });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(SOCIETY_ADDRESS, margin + 54, y + 25, { width: contentWidth - 54 });
+    y += 52;
+  } else {
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(18).text(SOCIETY_NAME, margin, y, { width: contentWidth, align: 'center' });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(SOCIETY_ADDRESS, margin, y + 23, { width: contentWidth, align: 'center' });
+    y += 44;
   }
-}
 
-function drawStamp(doc, cx, cy, radius, text) {
-  doc.save();
-  doc.translate(cx, cy);
-  doc.rotate(-12);
-  doc.strokeColor(BRAND).lineWidth(2).circle(0, 0, radius).stroke();
-  doc.strokeColor(BRAND).lineWidth(0.8).circle(0, 0, radius - 4).stroke();
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12);
-  doc.text(text, -radius, -5, { width: radius * 2, align: 'center' });
-  doc.restore();
+  doc.strokeColor(BRAND).lineWidth(2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
+  y += 14;
+
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(13).text('Savings Statement', margin, y, { width: contentWidth });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Statement Period: ${range}`, margin, y + 17, { width: contentWidth });
+  y += 38;
+
+  const infoBoxHeight = 62;
+  doc.roundedRect(margin, y, contentWidth, infoBoxHeight, 6).fillAndStroke('#ffffff', LINE);
+
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('MEMBER INFORMATION', margin + 12, y + 10);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER NAME', margin + 12, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.fullName || '-', margin + 12, y + 34, { width: 138, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER ID', margin + 160, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.code || '-', margin + 160, y + 34, { width: 75, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('PHONE', margin + 245, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.phone || '-', margin + 245, y + 34, { width: 95, lineBreak: false, ellipsis: true });
+
+  doc.strokeColor(LINE).lineWidth(0.75).moveTo(margin + 352, y + 10).lineTo(margin + 352, y + infoBoxHeight - 10).stroke();
+
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('STATEMENT PERIOD', margin + 364, y + 10);
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('FROM', margin + 364, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(fromLabel, margin + 364, y + 34, { width: 55, lineBreak: false, ellipsis: true });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('TO', margin + 430, y + 24);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(toLabel, margin + 430, y + 34, { width: 55, lineBreak: false, ellipsis: true });
+
+  y += infoBoxHeight + 12;
+
+  const items = statement.items || [];
+
+  // Use summary from service (already in paisa), fallback to computed from items
+  const rawSummary = statement.summary || {};
+  const computedCredit = items
+    .filter((i) => ['deposit', 'interest', 'adjustment'].includes(i.type))
+    .reduce((sum, i) => sum + Number(i.amountPaisa || 0), 0);
+  const computedDebit = items
+    .filter((i) => ['withdrawal', 'fee'].includes(i.type))
+    .reduce((sum, i) => sum + Number(i.amountPaisa || 0), 0);
+
+  const summary = {
+    totalCredit: rawSummary.totalCredit ?? computedCredit,
+    totalDebit: rawSummary.totalDebit ?? computedDebit,
+    balance: rawSummary.balance ?? (computedCredit - computedDebit),
+  };
+
+  const summaryBoxes = [
+    { label: 'TOTAL CREDIT', value: money(summary.totalCredit), color: '#047857' },
+    { label: 'TOTAL DEBIT', value: money(summary.totalDebit), color: '#b91c1c' },
+    { label: 'NET BALANCE', value: money(summary.balance), color: BRAND },
+  ];
+  const summaryGap = 10;
+  const summaryWidth = (contentWidth - summaryGap * 2) / 3;
+  summaryBoxes.forEach((box, index) => {
+    const x = margin + index * (summaryWidth + summaryGap);
+    doc.roundedRect(x, y, summaryWidth, 48, 6).fillAndStroke(SURFACE, '#99f6e4');
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5).text(box.label, x + 10, y + 10, { width: summaryWidth - 20 });
+    doc.fillColor(box.color).font('Helvetica-Bold').fontSize(11.5).text(box.value, x + 10, y + 24, { width: summaryWidth - 20, lineBreak: false, ellipsis: true });
+  });
+  y += 48 + 16;
+
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('TRANSACTION DETAILS', margin, y, { lineBreak: false });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
+  y += 14;
+
+  // Process rows: sort by actual payment date ascending
+  const rows = [...items]
+    .map((item) => {
+      const paymentDate = getPaymentDate(item);
+      const isCredit = ['deposit', 'interest', 'adjustment'].includes(item.type);
+      const isDebit = ['withdrawal', 'fee'].includes(item.type);
+      const formattedMethod = formatMethodLabel(item.method || item.payment?.method);
+      return {
+        paymentDate, // Used for sorting
+        date: formatDate(paymentDate),
+        txnNo: item.txnNo || '-',
+        type: formattedMethod !== '-' ? formattedMethod : (item.type || '-'),
+        spReceiptNo: item.receiptNo || '-',
+        period: formatPeriod(item.savingsDue?.period),
+        credit: isCredit ? amount(item.amountPaisa) : '-',
+        debit: isDebit ? amount(item.amountPaisa) : '-',
+        balance: item.balanceAfterPaisa != null ? amount(item.balanceAfterPaisa) : '-',
+      };
+    })
+    .sort((a, b) => new Date(a.paymentDate) - new Date(b.paymentDate))
+    .map(({ paymentDate, ...rest }) => rest); // Remove paymentDate from final output
+
+  doc.y = y;
+  if (!rows.length) {
+    doc.moveDown(1);
+    doc.fillColor(MUTED).font('Helvetica').fontSize(10).text('No transactions found for the selected period.');
+  } else {
+    drawTable(
+      doc,
+      [
+        { key: 'date', label: 'DATE', width: 58 },
+        { key: 'txnNo', label: 'TXN NO', width: 54 },
+        { key: 'type', label: 'METHOD', width: 64 },
+        { key: 'spReceiptNo', label: 'SP RECEIPT NO', width: 95 },
+        { key: 'period', label: 'PERIOD', width: 53 },
+        { key: 'credit', label: 'CREDIT', width: 60, align: 'right' },
+        { key: 'debit', label: 'DEBIT', width: 60, align: 'right' },
+        { key: 'balance', label: 'BALANCE', width: 64, align: 'right' },
+      ],
+      rows,
+      { rowHeight: 22 },
+    );
+  }
+
+  drawFooter(doc);
+  doc.end();
+  return done;
 }
 
 export async function buildPaymentReceiptPdf(payment) {
@@ -335,119 +497,25 @@ export async function buildPaymentReceiptPdf(payment) {
   return done;
 }
 
-export async function buildMemberStatementPdf(member, statement, query = {}) {
-  const doc = new PDFDocument({ size: 'A4', margin: 50 });
-  const done = collectPdf(doc);
-
-  const margin = 50;
-  const contentWidth = 495;
-
-  const fromLabel = query.from ? formatDate(query.from) : 'Beginning';
-  const toLabel = query.to ? formatDate(query.to) : 'Today';
-  const range = query.from || query.to
-    ? `${fromLabel} to ${toLabel}`
-    : 'All transactions';
-
-  let y = margin;
-
-  const hasLogo = fs.existsSync(LOGO_PATH);
-  if (hasLogo) {
-    doc.image(LOGO_PATH, margin, y, { fit: [44, 44] });
-    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(15).text(SOCIETY_NAME, margin + 54, y + 5, { width: contentWidth - 54 });
-    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(SOCIETY_ADDRESS, margin + 54, y + 25, { width: contentWidth - 54 });
-    y += 52;
-  } else {
-    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(18).text(SOCIETY_NAME, margin, y, { width: contentWidth, align: 'center' });
-    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(SOCIETY_ADDRESS, margin, y + 23, { width: contentWidth, align: 'center' });
-    y += 44;
+function drawDashedLine(doc, x, y, width, dashLength = 4, gapLength = 4) {
+  doc.strokeColor(LINE).lineWidth(1);
+  let currentX = x;
+  while (currentX < x + width) {
+    const endX = Math.min(currentX + dashLength, x + width);
+    doc.moveTo(currentX, y).lineTo(endX, y).stroke();
+    currentX += dashLength + gapLength;
   }
+}
 
-  doc.strokeColor(BRAND).lineWidth(2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
-  y += 14;
-
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(13).text('Savings Statement', margin, y, { width: contentWidth });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Statement Period: ${range}`, margin, y + 17, { width: contentWidth });
-  y += 38;
-
-  const infoBoxHeight = 62;
-  doc.roundedRect(margin, y, contentWidth, infoBoxHeight, 6).fillAndStroke('#ffffff', LINE);
-
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('MEMBER INFORMATION', margin + 12, y + 10);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER NAME', margin + 12, y + 24);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.fullName || '-', margin + 12, y + 34, { width: 138, lineBreak: false, ellipsis: true });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('MEMBER ID', margin + 160, y + 24);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.code || '-', margin + 160, y + 34, { width: 75, lineBreak: false, ellipsis: true });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('PHONE', margin + 245, y + 24);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(9).text(member.phone || '-', margin + 245, y + 34, { width: 95, lineBreak: false, ellipsis: true });
-
-  doc.strokeColor(LINE).lineWidth(0.75).moveTo(margin + 352, y + 10).lineTo(margin + 352, y + infoBoxHeight - 10).stroke();
-
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5).text('STATEMENT PERIOD', margin + 364, y + 10);
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('FROM', margin + 364, y + 24);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(fromLabel, margin + 364, y + 34, { width: 55, lineBreak: false, ellipsis: true });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('TO', margin + 430, y + 24);
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(toLabel, margin + 430, y + 34, { width: 55, lineBreak: false, ellipsis: true });
-
-  y += infoBoxHeight + 12;
-
-  const summary = statement.summary || { totalCredit: 0, totalDebit: 0, balance: 0 };
-  const summaryBoxes = [
-    { label: 'TOTAL CREDIT', value: money(summary.totalCredit), color: '#047857' },
-    { label: 'TOTAL DEBIT', value: money(summary.totalDebit), color: '#b91c1c' },
-    { label: 'NET BALANCE', value: money(summary.balance), color: BRAND },
-  ];
-  const summaryGap = 10;
-  const summaryWidth = (contentWidth - summaryGap * 2) / 3;
-  summaryBoxes.forEach((box, index) => {
-    const x = margin + index * (summaryWidth + summaryGap);
-    doc.roundedRect(x, y, summaryWidth, 48, 6).fillAndStroke(SURFACE, '#99f6e4');
-    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.5).text(box.label, x + 10, y + 10, { width: summaryWidth - 20 });
-    doc.fillColor(box.color).font('Helvetica-Bold').fontSize(11.5).text(box.value, x + 10, y + 24, { width: summaryWidth - 20, lineBreak: false, ellipsis: true });
-  });
-  y += 48 + 16;
-
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('TRANSACTION DETAILS', margin, y, { lineBreak: false });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
-  y += 14;
-
-  const rows = [...(statement.items || [])].reverse().map((item) => {
-    const isCredit = ['deposit', 'interest', 'adjustment'].includes(item.type);
-    const isDebit = ['withdrawal', 'fee'].includes(item.type);
-    return {
-      date: formatDate(item.createdAt),
-      txnNo: item.txnNo || '-',
-      type: String(item.type || '').replace(/_/g, ' '),
-      description: item.note || item.savingsDue?.dueNo || '-',
-      credit: isCredit ? amount(item.amountPaisa) : '-',
-      debit: isDebit ? amount(item.amountPaisa) : '-',
-      balance: item.balanceAfterPaisa != null ? amount(item.balanceAfterPaisa) : '-',
-    };
-  });
-
-  doc.y = y;
-  if (!rows.length) {
-    doc.moveDown(1);
-    doc.fillColor(MUTED).font('Helvetica').fontSize(10).text('No transactions found for the selected period.');
-  } else {
-    drawTable(
-      doc,
-      [
-        { key: 'date', label: 'DATE', width: 64 },
-        { key: 'txnNo', label: 'TXN NO', width: 66 },
-        { key: 'type', label: 'TYPE', width: 52 },
-        { key: 'description', label: 'DESCRIPTION', width: 107 },
-        { key: 'credit', label: 'CREDIT', width: 68, align: 'right' },
-        { key: 'debit', label: 'DEBIT', width: 68, align: 'right' },
-        { key: 'balance', label: 'BALANCE', width: 70, align: 'right' },
-      ],
-      rows,
-      { rowHeight: 21 },
-    );
-  }
-
-  drawFooter(doc);
-  doc.end();
-  return done;
+function drawStamp(doc, cx, cy, radius, text) {
+  doc.save();
+  doc.translate(cx, cy);
+  doc.rotate(-12);
+  doc.strokeColor(BRAND).lineWidth(2).circle(0, 0, radius).stroke();
+  doc.strokeColor(BRAND).lineWidth(0.8).circle(0, 0, radius - 4).stroke();
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(12);
+  doc.text(text, -radius, -5, { width: radius * 2, align: 'center' });
+  doc.restore();
 }
 
 export async function buildExpenseVoucherPdf(expense) {

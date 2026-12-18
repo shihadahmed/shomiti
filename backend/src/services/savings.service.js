@@ -1849,11 +1849,11 @@ export async function getMemberStatement(memberId, query = {}) {
 
   const [items, total] = await Promise.all([
     SavingsTransaction.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ postedAt: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .populate('account', 'accountNo type')
-      .populate('savingsDue', 'dueNo period')
+      .populate('savingsDue', 'dueNo period paidAt')
       .populate('postedBy', 'name')
       .lean(),
     SavingsTransaction.countDocuments(filter),
