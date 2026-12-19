@@ -84,7 +84,6 @@ function formatMethodLabel(method) {
  */
 function formatPeriod(period) {
   if (!period) return '-';
-  // Handle "YYYY-MM" format
   const monthMatch = period.match(/^(\d{4})-(\d{2})$/);
   if (monthMatch) {
     const year = monthMatch[1];
@@ -92,7 +91,6 @@ function formatPeriod(period) {
     const date = new Date(year, month - 1, 1);
     return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
   }
-  // Handle "YYYY-H1"/"YYYY-H2" or other formats
   return period;
 }
 
@@ -143,12 +141,12 @@ function drawTable(doc, columns, rows, options = {}) {
   const tableWidth = 495;
   const rowHeight = options.rowHeight || 22;
   const headerHeight = 24;
-  const cellPadding = 6;
+  const cellPadding = 5;
 
   const drawHead = () => {
     const y = doc.y;
     doc.rect(startX, y, tableWidth, headerHeight).fill(SURFACE);
-    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8);
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5);
     let x = startX + cellPadding;
     columns.forEach((column) => {
       doc.text(column.label, x, y + 8, {
@@ -164,18 +162,16 @@ function drawTable(doc, columns, rows, options = {}) {
   drawHead();
 
   rows.forEach((row, rowIndex) => {
-    // Check if we need a new page
     if (doc.y + rowHeight > doc.page.height - 80) {
       doc.addPage();
       drawHead();
     }
     const y = doc.y;
-    
-    // Alternate row background
+
     if (rowIndex % 2 === 1) {
       doc.rect(startX, y, tableWidth, rowHeight).fill('#f9fafb');
     }
-    
+
     doc.fillColor(INK).font('Helvetica').fontSize(8);
     let x = startX + cellPadding;
     columns.forEach((column) => {
@@ -188,7 +184,7 @@ function drawTable(doc, columns, rows, options = {}) {
       });
       x += column.width;
     });
-    
+
     doc.y = y + rowHeight;
     doc.strokeColor('#f3f4f6').lineWidth(0.5).moveTo(startX, doc.y).lineTo(startX + tableWidth, doc.y).stroke();
   });
@@ -262,8 +258,7 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
 
   const items = statement.items || [];
 
-  // Use summary from service (already in paisa), fallback to computed from items
-  const rawSummary = statement.summary || {};
+  // Always compute summary directly from items so it never shows 0.00 when table has data
   const computedCredit = items
     .filter((i) => ['deposit', 'interest', 'adjustment'].includes(i.type))
     .reduce((sum, i) => sum + Number(i.amountPaisa || 0), 0);
@@ -272,9 +267,9 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
     .reduce((sum, i) => sum + Number(i.amountPaisa || 0), 0);
 
   const summary = {
-    totalCredit: rawSummary.totalCredit ?? computedCredit,
-    totalDebit: rawSummary.totalDebit ?? computedDebit,
-    balance: rawSummary.balance ?? (computedCredit - computedDebit),
+    totalCredit: computedCredit,
+    totalDebit: computedDebit,
+    balance: computedCredit - computedDebit,
   };
 
   const summaryBoxes = [
@@ -296,7 +291,7 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
   doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
   y += 14;
 
-  // Process rows: sort by actual payment date ascending, then recalculate running balance
+  // Sort by actual payment date ascending, with numeric txnNo tie-breaker for same-date entries
   const sortedItems = [...items]
     .map((item) => {
       const paymentDate = getPaymentDate(item);
@@ -304,7 +299,7 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
       const isDebit = ['withdrawal', 'fee'].includes(item.type);
       const formattedMethod = formatMethodLabel(item.method || item.payment?.method);
       return {
-        paymentDate, // Used for sorting
+        paymentDate,
         date: formatDate(paymentDate),
         txnNo: item.txnNo || '-',
         type: formattedMethod !== '-' ? formattedMethod : (item.type || '-'),
@@ -317,10 +312,13 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
         amountPaisa: Number(item.amountPaisa || 0),
       };
     })
-    .sort((a, b) => new Date(a.paymentDate) - new Date(b.paymentDate));
+    .sort((a, b) => {
+      const dateDiff = new Date(a.paymentDate) - new Date(b.paymentDate);
+      if (dateDiff !== 0) return dateDiff;
+      return String(a.txnNo).localeCompare(String(b.txnNo), undefined, { numeric: true });
+    });
 
   // Recalculate running balance in chronological order
-  // Start from 0 (net change during the statement period)
   let runningBalancePaisa = 0;
   const rows = sortedItems.map((item) => {
     if (item.isCredit) {
@@ -345,17 +343,18 @@ export async function buildMemberStatementPdf(member, statement, query = {}) {
     doc.moveDown(1);
     doc.fillColor(MUTED).font('Helvetica').fontSize(10).text('No transactions found for the selected period.');
   } else {
+    // Total width = 62 + 48 + 64 + 78 + 49 + 64 + 64 + 66 = 495
     drawTable(
       doc,
       [
-        { key: 'date', label: 'DATE', width: 72 },
-        { key: 'txnNo', label: 'TXN NO', width: 54 },
+        { key: 'date', label: 'DATE', width: 62 },
+        { key: 'txnNo', label: 'TXN NO', width: 48 },
         { key: 'type', label: 'METHOD', width: 64 },
-        { key: 'spReceiptNo', label: 'SP RECEIPT NO', width: 95 },
-        { key: 'period', label: 'PERIOD', width: 53 },
-        { key: 'credit', label: 'CREDIT', width: 60, align: 'right' },
-        { key: 'debit', label: 'DEBIT', width: 60, align: 'right' },
-        { key: 'balance', label: 'BALANCE', width: 64, align: 'right' },
+        { key: 'spReceiptNo', label: 'SP RECEIPT NO', width: 78 },
+        { key: 'period', label: 'PERIOD', width: 49 },
+        { key: 'credit', label: 'CREDIT', width: 64, align: 'right' },
+        { key: 'debit', label: 'DEBIT', width: 64, align: 'right' },
+        { key: 'balance', label: 'BALANCE', width: 66, align: 'right' },
       ],
       rows,
       { rowHeight: 22 },
@@ -390,11 +389,9 @@ export async function buildPaymentReceiptPdf(payment) {
   const lateFeeAmount = money(due.lateFeePaisa || 0);
   const totalAmount = money(payment.amountPaisa);
 
-  // White background + subtle outer border
   doc.rect(0, 0, pageWidth, pageHeight).fill('#ffffff');
   doc.strokeColor('#e5e7eb').lineWidth(1).rect(10, 10, pageWidth - 20, pageHeight - 20).stroke();
 
-  // Top Header with Logo
   let y = 26;
   const hasLogo = fs.existsSync(LOGO_PATH);
   if (hasLogo) {
@@ -408,12 +405,10 @@ export async function buildPaymentReceiptPdf(payment) {
     y += 38;
   }
 
-  // Receipt Title Pill
   doc.roundedRect(margin, y, contentWidth, 24, 4).fill(SURFACE);
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(10).text('SAVINGS PAYMENT RECEIPT', margin, y + 7, { width: contentWidth, align: 'center' });
   y += 34;
 
-  // Receipt Meta (Receipt No | Date & Time)
   doc.fillColor(MUTED).font('Helvetica').fontSize(7).text('RECEIPT NO', margin, y);
   doc.fillColor(INK).font('Helvetica-Bold').fontSize(9.5).text(receiptNo, margin, y + 10);
 
@@ -424,7 +419,6 @@ export async function buildPaymentReceiptPdf(payment) {
   drawDashedLine(doc, margin, y, contentWidth);
   y += 12;
 
-  // Bill Information
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('BILL INFORMATION', margin, y);
   y += 16;
 
@@ -446,7 +440,6 @@ export async function buildPaymentReceiptPdf(payment) {
   drawDashedLine(doc, margin, y, contentWidth);
   y += 12;
 
-  // Payment Information
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('PAYMENT INFORMATION', margin, y);
   y += 16;
 
@@ -468,7 +461,6 @@ export async function buildPaymentReceiptPdf(payment) {
   drawDashedLine(doc, margin, y, contentWidth);
   y += 12;
 
-  // Amount Breakdown
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('AMOUNT BREAKDOWN', margin, y);
   y += 16;
 
@@ -480,13 +472,11 @@ export async function buildPaymentReceiptPdf(payment) {
   doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(lateFeeAmount, margin + contentWidth * 0.6, y, { width: contentWidth * 0.4, align: 'right' });
   y += 18;
 
-  // Highlighted Total Box
   doc.roundedRect(margin, y, contentWidth, 28, 4).fill(SURFACE);
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(9.5).text('TOTAL PAID', margin + 10, y + 8, { width: contentWidth * 0.5 });
   doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(11).text(totalAmount, margin + contentWidth * 0.45, y + 7, { width: contentWidth * 0.55 - 10, align: 'right' });
   y += 42;
 
-  // PAID Stamp (Left) & QR Code (Right) side by side
   drawStamp(doc, margin + 62, y + 40, 30, 'PAID');
 
   const qrUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/receipts/${encodeURIComponent(receiptNo)}`;
@@ -507,7 +497,6 @@ export async function buildPaymentReceiptPdf(payment) {
     y += 12;
   }
 
-  // Footer
   doc.fillColor(MUTED).font('Helvetica').fontSize(6.5).text(
     `This receipt has been generated electronically on ${formatDate(new Date())}.`,
     margin,
