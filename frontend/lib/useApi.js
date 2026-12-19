@@ -10,6 +10,13 @@ export function describeApiError(error) {
     if (error.status === 401) return t('error.sessionExpired');
     if (error.status === 403) return t('error.forbidden');
     if (error.status === 404) return t('error.notFound');
+    if (error.status === 409) {
+      // Handle duplicate entry errors
+      if (error.code === 'DUPLICATE_MONTHLY_ENTRY') return t('validation.duplicateMonthlyEntry');
+      if (error.code === 'DUPLICATE_HALF_YEARLY_ENTRY') return t('validation.duplicateHalfYearlyEntry');
+      if (error.code === 'MAX_HALF_YEARLY_ENTRIES_REACHED') return t('validation.maxHalfYearlyEntriesReached');
+      if (error.code === 'DUPLICATE_ONE_TIME_ENTRY') return t('validation.duplicateOneTimeEntry');
+    }
     if (error.status === 422) {
       const first = error.details?.[0]?.message;
       if (first) return t(first);
