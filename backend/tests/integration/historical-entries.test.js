@@ -379,7 +379,94 @@ describe('Historical entries integration', () => {
         period: '2025-H2',
         method: 'cash',
       }, actor, req),
-      { code: 'DUE_ALREADY_PAID' }
+      { code: 'DUPLICATE_HALF_YEARLY_ENTRY' }
     );
+  });
+
+  test('Duplicate one-time entry for same month is rejected', async () => {
+    // First one-time entry
+    await savingsService.createManualSavingsEntry({
+      memberId: String(memberId),
+      savingsType: 'one_time',
+      period: '2025-11-15',
+      amount: '5000',
+      method: 'cash',
+      paidAt: '2025-11-15',
+      note: 'First one-time entry',
+    }, actor, req);
+
+    // Second one-time entry in same month should fail
+    await assert.rejects(
+      savingsService.createManualSavingsEntry({
+        memberId: String(memberId),
+        savingsType: 'one_time',
+        period: '2025-11-20',
+        amount: '3000',
+        method: 'cash',
+        paidAt: '2025-11-20',
+        note: 'Second one-time entry in same month',
+      }, actor, req),
+      { code: 'DUPLICATE_ONE_TIME_ENTRY' }
+    );
+  });
+
+  test('Third half-yearly entry in same year is rejected', async () => {
+    // First half-yearly entry (H1)
+    await savingsService.createManualHalfYearlyEntry({
+      memberId: String(memberId),
+      period: '2025-H1',
+      method: 'cash',
+      paidAt: '2025-06-15',
+      note: 'First half-yearly entry',
+    }, actor, req);
+
+    // Second half-yearly entry (H2) - should succeed
+    await savingsService.createManualHalfYearlyEntry({
+      memberId: String(memberId),
+      period: '2025-H2',
+      method: 'cash',
+      paidAt: '2025-12-15',
+      note: 'Second half-yearly entry',
+    }, actor, req);
+
+    // Third half-yearly entry in same year (H1 again) - should fail
+    await assert.rejects(
+      savingsService.createManualHalfYearlyEntry({
+        memberId: String(memberId),
+        period: '2025-H1',
+        method: 'cash',
+        paidAt: '2025-06-20',
+        note: 'Third half-yearly entry in same year',
+      }, actor, req),
+      { code: 'MAX_HALF_YEARLY_ENTRIES_REACHED' }
+    );
+  });
+
+  test('One-time entry in different month is allowed', async () => {
+    // First one-time entry in November
+    await savingsService.createManualSavingsEntry({
+      memberId: String(memberId),
+      savingsType: 'one_time',
+      period: '2025-11-15',
+      amount: '5000',
+      method: 'cash',
+      paidAt: '2025-11-15',
+      note: 'First one-time entry',
+    }, actor, req);
+
+    // Second one-time entry in December - should succeed
+    const result = await savingsService.createManualSavingsEntry({
+      memberId: String(memberId),
+      savingsType: 'one_time',
+      period: '2025-12-15',
+      amount: '3000',
+      method: 'cash',
+      paidAt: '2025-12-15',
+      note: 'Second one-time entry in different month',
+    }, actor, req);
+
+    assert.strictEqual(result.due.period, '2025-12-15');
+    assert.strictEqual(result.due.savingsType, 'one_time');
+    assert.strictEqual(result.payment.status, 'confirmed');
   });
 });

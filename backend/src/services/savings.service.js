@@ -55,6 +55,139 @@ function periodYear(period) {
   return Number(String(period).split('-')[0]);
 }
 
+/** Extract YYYY-MM month key from period (handles YYYY-MM, YYYY-MM-DD, YYYY-H1/H2). */
+function periodMonthKey(period) {
+  const str = String(period);
+  if (/^\d{4}-H[12]$/.test(str)) {
+    return str.slice(0, 4) + '-' + (str.endsWith('H1') ? '01' : '07');
+  }
+  return str.slice(0, 7);
+}
+
+/** Check for duplicate savings entries based on type rules.
+ * Monthly: max 1 per YYYY-MM
+ * Half-yearly: max 2 per YYYY (1 H1 + 1 H2)
+ * One-time: max 1 per YYYY-MM
+ */
+async function checkDuplicateSavingsEntry(memberId, savingsType, period, accountId = null, session = null) {
+  const sessionOpt = session ? { session } : {};
+  
+  if (savingsType === SAVINGS_TYPES.MONTHLY) {
+    // Monthly: Check for existing PAID dues (unique index on due prevents duplicate dues)
+    // Also check for confirmed payments/transactions in the same period
+    const existingDue = await SavingsDue.findOne({
+      member: memberId,
+      savingsType: SAVINGS_TYPES.MONTHLY,
+      period,
+      savingsAccount: accountId || { $exists: false },
+      status: SAVINGS_DUE_STATUS.PAID,
+    }, null, sessionOpt);
+    
+    if (existingDue) {
+      throw ApiError.conflict('A monthly savings entry for this month already exists.', 'DUPLICATE_MONTHLY_ENTRY');
+    }
+    
+    // Check for confirmed payments/transactions for this member/period
+    const existingPayment = await Payment.findOne({
+      member: memberId,
+      status: PAYMENT_STATUS.CONFIRMED,
+    }, null, sessionOpt).populate({
+      path: 'savingsDue',
+      match: { savingsType: SAVINGS_TYPES.MONTHLY, period },
+    });
+    
+    if (existingPayment && existingPayment.savingsDue) {
+      throw ApiError.conflict('A monthly savings payment for this month already exists.', 'DUPLICATE_MONTHLY_ENTRY');
+    }
+    
+  } else if (savingsType === SAVINGS_TYPES.HALF_YEARLY) {
+    // Half-yearly: Check max 2 per year (H1 + H2)
+    const year = periodYear(period);
+    const half = period.endsWith('H1') ? 'H1' : 'H2';
+    
+    // Check for duplicate H1/H2
+    const existingDue = await SavingsDue.findOne({
+      member: memberId,
+      savingsType: SAVINGS_TYPES.HALF_YEARLY,
+      period,
+      savingsAccount: accountId || { $exists: false },
+      status: { $in: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
+    }, null, sessionOpt);
+    
+    if (existingDue) {
+      throw ApiError.conflict(`A half-yearly savings entry for ${period} already exists.`, 'DUPLICATE_HALF_YEARLY_ENTRY');
+    }
+    
+    // Count existing half-yearly entries for this year
+    const yearStart = `${year}-H1`;
+    const yearEnd = `${year}-H2`;
+    const count = await SavingsDue.countDocuments({
+      member: memberId,
+      savingsType: SAVINGS_TYPES.HALF_YEARLY,
+      period: { $in: [yearStart, yearEnd] },
+      savingsAccount: accountId || { $exists: false },
+      status: { $in: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
+    }, sessionOpt);
+    
+    if (count >= 2) {
+      throw ApiError.conflict('Maximum of 2 half-yearly savings entries allowed per year (H1 and H2).', 'MAX_HALF_YEARLY_ENTRIES_REACHED');
+    }
+    
+    // Also check confirmed payments/transactions
+    const paymentCount = await Payment.countDocuments({
+      member: memberId,
+      status: PAYMENT_STATUS.CONFIRMED,
+    }, sessionOpt).populate({
+      path: 'savingsDue',
+      match: { 
+        savingsType: SAVINGS_TYPES.HALF_YEARLY,
+        period: { $in: [yearStart, yearEnd] },
+      },
+    });
+    
+    if (paymentCount >= 2) {
+      throw ApiError.conflict('Maximum of 2 half-yearly savings payments allowed per year (H1 and H2).', 'MAX_HALF_YEARLY_ENTRIES_REACHED');
+    }
+    
+  } else if (savingsType === SAVINGS_TYPES.ONE_TIME) {
+    // One-time: max 1 per YYYY-MM
+    const monthKey = periodMonthKey(period);
+    const monthStart = `${monthKey}-01`;
+    const [year, month] = monthKey.split('-').map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    const monthEnd = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+    
+    // Check for existing one-time dues in this month
+    const existingDue = await SavingsDue.findOne({
+      member: memberId,
+      savingsType: SAVINGS_TYPES.ONE_TIME,
+      period: { $gte: monthStart, $lte: monthEnd },
+      savingsAccount: accountId || { $exists: false },
+      status: { $in: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
+    }, null, sessionOpt);
+    
+    if (existingDue) {
+      throw ApiError.conflict('A one-time savings entry for this month already exists.', 'DUPLICATE_ONE_TIME_ENTRY');
+    }
+    
+    // Check for confirmed one-time payments/transactions in this month
+    const existingPayment = await Payment.findOne({
+      member: memberId,
+      status: PAYMENT_STATUS.CONFIRMED,
+    }, null, sessionOpt).populate({
+      path: 'savingsDue',
+      match: { 
+        savingsType: SAVINGS_TYPES.ONE_TIME,
+        period: { $gte: monthStart, $lte: monthEnd },
+      },
+    });
+    
+    if (existingPayment && existingPayment.savingsDue) {
+      throw ApiError.conflict('A one-time savings payment for this month already exists.', 'DUPLICATE_ONE_TIME_ENTRY');
+    }
+  }
+}
+
 const DHAKA_TZ = 'Asia/Dhaka';
 
 function assertObjectId(id, label) {
@@ -1023,6 +1156,10 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
       const due = await syncMonthlyDue(memberId, payload.period, actor, req);
       dueId = due._id;
     } else {
+      // Check for duplicate entries before creating due
+      if (payload.savingsType === SAVINGS_TYPES.HALF_YEARLY || payload.savingsType === SAVINGS_TYPES.ONE_TIME) {
+        await checkDuplicateSavingsEntry(memberId, payload.savingsType, payload.period, payload.accountId);
+      }
       const targetYear = periodYear(payload.period);
       const settings = await getSavingsSettings(targetYear);
       if (!settings) {
@@ -1099,6 +1236,8 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     if (parsedPaidAt && dhakaCalendarDate(parsedPaidAt).slice(0, 7) < period) {
       throw ApiError.badRequest('Payment date cannot be before the savings month.', 'INVALID_PAYMENT_DATE');
     }
+    // Check for duplicate monthly entry before creating due
+    await checkDuplicateSavingsEntry(memberId, savingsType, period, accountId);
     due = await syncMonthlyDue(memberId, period, actor, req, {
       accountId,
       allowPaidOverride,
@@ -1108,6 +1247,8 @@ export async function createManualSavingsEntry(payload, actor, req, { idempotenc
     if (waiveLateFee) {
       throw ApiError.badRequest('Late fees can only be waived on monthly savings.', 'WAIVER_NOT_ALLOWED');
     }
+    // Check for duplicate entry before creating due
+    await checkDuplicateSavingsEntry(memberId, savingsType, period, accountId);
     due = await SavingsDue.findOne({ member: memberId, savingsType, period });
 
     if (due) {
@@ -1235,6 +1376,9 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
       throw ApiError.badRequest('Cannot create manual entry for non-approved savings account.', 'ACCOUNT_NOT_APPROVED');
     }
   }
+
+  // Check for duplicate half-yearly entry (max 2 per year: H1 + H2)
+  await checkDuplicateSavingsEntry(memberId, SAVINGS_TYPES.HALF_YEARLY, period, accountId);
 
   let due = await SavingsDue.findOne({
     member: memberId,

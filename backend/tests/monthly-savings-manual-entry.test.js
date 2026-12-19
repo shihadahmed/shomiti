@@ -228,6 +228,6 @@ test('an already-paid month is rejected', async () => {
       period: PAST,
       method: 'bkash',
     }, admin, null),
-    (error) => error.code === 'DUE_ALREADY_PAID',
+    (error) => error.code === 'DUPLICATE_MONTHLY_ENTRY',
   );
 });
