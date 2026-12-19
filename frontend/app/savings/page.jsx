@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
 import { useApi, apiPost, apiGet } from '@/lib/useApi';
+import { translateApiError } from '@/lib/api';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import ManualEntryParamSync from '@/components/layout/ManualEntryParamSync';
@@ -257,7 +258,8 @@ export default function SavingsPage() {
         await apiPost('/savings/manual-entry', payload);
         success += 1;
       } catch (error) {
-        failures.push({ period, message: error?.message || tr('savings.manualEntryFailed') });
+        const message = error?.code ? translateApiError(error.code) : (error?.message || tr('savings.manualEntryFailed'));
+        failures.push({ period, message });
       }
     }
 

@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useLang } from '@/lib/useLang';
 import { useAuthStore } from '@/lib/auth';
 import { useApi, apiPost } from '@/lib/useApi';
+import { translateApiError } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { toast } from 'react-toastify';
 import AppShell from '@/components/layout/AppShell';
@@ -414,7 +415,8 @@ export default function MemberProfilePage() {
       const fieldErrorMsgs = Object.entries(fieldErrors)
         .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join(', ') : msgs}`)
         .join('; ');
-      const errorMsg = fieldErrorMsgs || err?.message || tr('savings.manualEntryFailed');
+      const apiErrorMsg = err?.code ? translateApiError(err.code) : null;
+      const errorMsg = fieldErrorMsgs || apiErrorMsg || err?.message || tr('savings.manualEntryFailed');
       setManualEntryError(errorMsg);
       toast.error(errorMsg);
     } finally {

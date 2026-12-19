@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
 import { useApi, apiPost } from '@/lib/useApi';
+import { translateApiError } from '@/lib/api';
 import { toast } from 'react-toastify';
 import AppShell from '@/components/layout/AppShell';
 import { Icon, Button, Input, Select, PageHeader, LoadingSpinner, formatMoney } from '@/components/ui/common';
@@ -138,7 +139,8 @@ export default function HalfYearlyManualEntryPage() {
       toast.success(tr('toast.created'));
       router.back();
     } catch (err) {
-      toast.error(err?.message || tr('error.generic'));
+      const message = err?.code ? translateApiError(err.code) : (err?.message || tr('error.generic'));
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
