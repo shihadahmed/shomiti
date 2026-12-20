@@ -314,6 +314,15 @@ export const listTransactions = asyncHandler(async (req, res) => {
   res.json({ success: true, data: result });
 });
 
+export const reverseTransaction = asyncHandler(async (req, res) => {
+  const result = await savingsService.reverseSavingsTransaction(req.params.id, req.user, req);
+  res.json({
+    success: true,
+    data: { transaction: result },
+    message: 'Savings transaction reversed and linked records cleaned up.',
+  });
+});
+
 export const myTransactions = asyncHandler(async (req, res) => {
   if (!req.user.memberId) {
     return res.json({
@@ -439,6 +448,7 @@ export default {
   paymentReceipt,
   generateDues,
   listTransactions,
+  reverseTransaction,
   myTransactions,
   transactionDetail,
   memberAccounts,
