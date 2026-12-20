@@ -7,6 +7,7 @@ import SavingsTransaction from '../models/SavingsTransaction.js';
 import SavingsDue from '../models/SavingsDue.js';
 import Payment from '../models/Payment.js';
 import SavingsScheme from '../models/SavingsScheme.js';
+import JournalEntry from '../models/JournalEntry.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
 import {
@@ -969,6 +970,120 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
     await notifyPaymentDecision(payment, actor, req);
 
     return payment;
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function reverseSavingsTransaction(transactionId, actor, req) {
+  const session = await mongoose.startSession();
+
+  try {
+    const reversed = await session.withTransaction(async () => {
+      const txn = await SavingsTransaction.findById(transactionId).session(session);
+      if (!txn) throw ApiError.notFound('Transaction not found.', 'TRANSACTION_NOT_FOUND');
+
+      const paymentIds = [];
+      if (txn.payment) paymentIds.push(txn.payment);
+
+      const linkedPayments = await Payment.find({
+        $or: [
+          ...(txn.payment ? [{ _id: txn.payment }] : []),
+          ...(txn.savingsDue ? [{ savingsDue: txn.savingsDue }] : []),
+          { transaction: txn._id },
+        ],
+      }).session(session);
+
+      for (const payment of linkedPayments) {
+        paymentIds.push(payment._id);
+      }
+
+      if (txn.status === TRANSACTION_STATUS.POSTED) {
+        const account = await SavingsAccount.findById(txn.account).session(session);
+        if (!account) throw ApiError.notFound('Savings account not found.', 'ACCOUNT_NOT_FOUND');
+
+        if (txn.type === TRANSACTION_TYPES.DEPOSIT) {
+          if (account.balancePaisa < txn.amountPaisa) {
+            throw ApiError.conflict(
+              'Savings balance is lower than the transaction being reversed.',
+              'INVALID_REVERSAL_BALANCE',
+            );
+          }
+          account.balancePaisa -= txn.amountPaisa;
+        } else if (txn.type === TRANSACTION_TYPES.WITHDRAWAL) {
+          account.balancePaisa += txn.amountPaisa;
+        }
+        await account.save({ session });
+
+        const originalEntry = await JournalEntry.findOne({
+          sourceType: 'savings_transaction',
+          sourceId: txn._id,
+          description: { $not: /^Reversal:/ },
+        }).session(session);
+
+        if (originalEntry) {
+          await postJournal({
+            description: `Reversal: ${originalEntry.description}`,
+            lines: originalEntry.lines.map((line) => ({
+              code: line.code,
+              debitPaisa: line.creditPaisa,
+              creditPaisa: line.debitPaisa,
+            })),
+            sourceType: 'savings_transaction',
+            sourceId: txn._id,
+            postedBy: actor._id,
+            date: nowInDhaka(),
+            numberingDate: new Date(),
+            session,
+          });
+        }
+      }
+
+      const dueIds = [];
+      if (txn.savingsDue) dueIds.push(txn.savingsDue);
+      for (const payment of linkedPayments) {
+        if (payment.savingsDue) dueIds.push(payment.savingsDue);
+      }
+
+      const uniqueDueIds = [...new Set(dueIds.map((id) => String(id)))];
+      if (uniqueDueIds.length) {
+        await SavingsDue.updateMany(
+          { _id: { $in: uniqueDueIds } },
+          {
+            $set: { status: SAVINGS_DUE_STATUS.DUE },
+            $unset: {
+              paidAt: 1,
+              payment: 1,
+              cancelledAt: 1,
+              cancelledBy: 1,
+              cancellationReason: 1,
+            },
+          },
+          { session },
+        );
+      }
+
+      const uniquePaymentIds = [...new Set(paymentIds.map((id) => String(id)))];
+      if (uniquePaymentIds.length) {
+        await Payment.deleteMany({ _id: { $in: uniquePaymentIds } }, { session });
+      }
+
+      await SavingsTransaction.deleteOne({ _id: txn._id }, { session });
+
+      await writeAudit({
+        actor: actor._id,
+        action: 'savings.transaction.reversed',
+        entityType: 'SavingsTransaction',
+        entityId: txn._id,
+        before: txn,
+        req,
+        session,
+      });
+
+      return txn;
+    });
+
+    return reversed;
   } finally {
     await session.endSession();
   }
