@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost, apiGet } from '@/lib/useApi';
+import { useApi, apiPost, apiGet, apiDelete } from '@/lib/useApi';
 import { translateApiError } from '@/lib/api';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
@@ -188,6 +188,18 @@ export default function SavingsPage() {
     setToDate('');
     setPage(1);
   };
+
+  const handleReverseTransaction = useCallback(async (txn) => {
+    if (!window.confirm('Reverse this savings transaction and remove its linked payment records?')) return;
+    try {
+      await apiDelete(`/savings/transactions/${txn._id}`);
+      toast.success('Savings transaction reversed.');
+      reload();
+      reloadMonthly();
+    } catch (err) {
+      toast.error(err?.message || 'Failed to reverse savings transaction.');
+    }
+  }, [reload, reloadMonthly]);
 
   const hasActiveFilters = Boolean(search || typeFilter || methodFilter || statusFilter || fromDate || toDate);
 
@@ -435,6 +447,7 @@ export default function SavingsPage() {
                     <th scope="col" className="px-4 py-3.5">{tr('savings.method')}</th>
                     <th scope="col" className="px-4 py-3.5">{tr('savings.status')}</th>
                     <th scope="col" className="px-4 py-3.5">{tr('savings.by')}</th>
+                    <th scope="col" className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-100/80 bg-white">
@@ -498,6 +511,18 @@ export default function SavingsPage() {
                         {/* Created By */}
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs text-brand-600">
                           {txn.createdBy?.name || 'System'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          {(hasRole('super_admin') || hasRole('treasurer')) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-rose-700"
+                              onClick={() => handleReverseTransaction(txn)}
+                            >
+                              Reverse
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     );
