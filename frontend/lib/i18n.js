@@ -1218,6 +1218,18 @@ const en = {
   'common.na': '—',
   'common.error': 'Something went wrong.',
   'common.notFound': 'Not found',
+
+  'error.title': 'Something went wrong',
+  'error.description': 'An unexpected error occurred. Please try again or go back home.',
+  'error.tryAgain': 'Try again',
+  'error.goHome': 'Go back home',
+  'error.showDetails': 'Show error details',
+
+  'notFound.title': 'Page not found',
+  'notFound.description': "Sorry, we couldn't find the page you're looking for. It might have been moved or doesn't exist.",
+  'notFound.goBack': 'Go back',
+  'notFound.goHome': 'Go to homepage',
+
   'common.date': 'Date',
   'common.amount': 'Amount',
   'common.status': 'Status',
@@ -2895,6 +2907,18 @@ const bn = {
   'common.na': '—',
   'common.error': 'কিছু একটা সমস্যা হয়েছে।',
   'common.notFound': 'পাওয়া যায়নি',
+
+  'error.title': 'কিছু একটা সমস্যা হয়েছে',
+  'error.description': 'আপনার অপেক্ষা করাম একটি ত্রুটি ঘটেছে। দয়া করে আবার চেষ্টা করুন বা হোম পেজে ফিরে যান।',
+  'error.tryAgain': 'আবার চেষ্টা করুন',
+  'error.goHome': 'হোম পেজে ফিরে যান',
+  'error.showDetails': 'ত্রুটির বিবরণ দেখান',
+
+  'notFound.title': 'পৃষ্ঠা পাওয়া যায়নি',
+  'notFound.description': 'দুঃখিত, আপনার খুঁজছেন সেই পৃষ্ঠাটি খুঁজে পাওয়া যায়নি। এটি সরানো হয়েছে অথবা এখন অস্তিত্বে নেই।',
+  'notFound.goBack': 'ফিরে যান',
+  'notFound.goHome': 'হোম পেজে যান',
+
   'common.date': 'তারিখ',
   'common.amount': 'পরিমাণ',
   'common.status': 'অবস্থা',
