@@ -72,7 +72,7 @@ export default function DashboardPage() {
     { label: tr('dashboard.totalDue'), value: formatMoney(metrics.totalDue || 0), icon: 'target', tone: 'rose', href: '/savings/dues' },
     { label: tr('dashboard.totalOverdue'), value: formatMoney(metrics.totalOverdue || 0), icon: 'alert', tone: 'rose', href: '/savings/dues' },
     { label: tr('dashboard.totalExpenses'), value: formatMoney(metrics.totalExpenses || 0), icon: 'calendar', tone: 'rose', href: '/expenses' },
-    { label: tr('dashboard.availableFund'), value: formatMoney(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/ledger' },
+    { label: tr('dashboard.availableFund'), value: formatMoney(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/savings/transactions' },
   ] : [];
 
   const pendingItems = metrics ? [

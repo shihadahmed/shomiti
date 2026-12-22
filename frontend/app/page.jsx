@@ -9,7 +9,7 @@ import { toast } from 'react-toastify';
 
 const FEATURES = [
   { icon: 'users', key: 'login.featureMembers', fallback: 'Member registry with NID and nominee records' },
-  { icon: 'wallet', key: 'login.featureSavings', fallback: 'Double-entry savings ledger with receipts' },
+  { icon: 'wallet', key: 'login.featureSavings', fallback: 'Savings transactions with receipts and statements' },
   { icon: 'shield', key: 'login.featureApprovals', fallback: 'Multi-level approval gates for every payment' },
   { icon: 'file', key: 'login.featureDocs', fallback: 'Meeting papers, receipts and photos in one vault' },
 ];

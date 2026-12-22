@@ -17,7 +17,6 @@ import Role from '../src/models/Role.js';
 import { DEFAULT_SYSTEM_ROLES } from '../src/config/constants.js';
 import { periodOf } from '../src/services/monthly-savings.service.js';
 import { shiftPeriod, currentMonthlyPeriod, currentHalfYearlyPeriod } from '../src/services/savings.service.js';
-import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
 
@@ -48,7 +47,6 @@ before(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
   await mongoose.connect(mongoServer.getUri());
-  await ensureChartOfAccounts();
 
   admin = await User.create({
     name: 'API Admin',

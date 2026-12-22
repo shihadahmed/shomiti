@@ -8,7 +8,6 @@ import Member from '../../src/models/Member.js';
 import SavingsDue from '../../src/models/SavingsDue.js';
 import Payment from '../../src/models/Payment.js';
 import SavingsTransaction from '../../src/models/SavingsTransaction.js';
-import JournalEntry from '../../src/models/JournalEntry.js';
 import Expense from '../../src/models/Expense.js';
 import AuditLog from '../../src/models/AuditLog.js';
 import * as savingsService from '../../src/services/savings.service.js';
@@ -65,7 +64,6 @@ beforeEach(async () => {
     SavingsDue.deleteMany({}),
     Payment.deleteMany({}),
     SavingsTransaction.deleteMany({}),
-    JournalEntry.deleteMany({}),
     Expense.deleteMany({}),
     AuditLog.deleteMany({}),
   ]);
@@ -105,10 +103,6 @@ describe('Historical entries integration', () => {
     payments.forEach(payment => {
       assert.strictEqual(payment.status, 'confirmed');
     });
-    
-    // Verify 3 ledger journals dated on paidAt
-    const journals = await JournalEntry.find({ sourceType: 'savings_transaction' });
-    assert.strictEqual(journals.length, 3);
     
     // Verify receipts downloadable (by checking payments have receiptNo)
     payments.forEach(payment => {
@@ -172,12 +166,13 @@ describe('Historical entries integration', () => {
     assert.strictEqual(result.payment.status, 'confirmed');
     assert.strictEqual(result.payment.method, 'bank_transfer');
     
-    // Verify ledger journal dated on paidAt
-    const journal = await JournalEntry.findOne({ sourceId: result.payment.transaction });
-    assert(journal, 'Journal entry should exist');
-    // The journal date should be the paidAt date (2025-12-15 in Dhaka)
+    // Verify transaction balance tracking (journal entries removed)
+    const txn = await SavingsTransaction.findById(result.payment.transaction);
+    assert.ok(txn, 'SavingsTransaction should exist');
+    assert.ok(Number.isInteger(txn.balanceAfterPaisa));
+    // The transaction postedAt should be the paidAt date (2025-12-15 in Dhaka)
     const expectedDate = new Date('2025-12-15T06:00:00.000Z'); // Dhaka noon
-    assert.strictEqual(journal.date.getTime(), expectedDate.getTime());
+    assert.strictEqual(txn.postedAt.getTime(), expectedDate.getTime());
     
     // Verify receipt downloadable
     assert(result.payment.receiptNo, 'Payment should have receiptNo');
@@ -235,11 +230,9 @@ describe('Historical entries integration', () => {
     approvedExpense = await expenseService.approveExpense(approvedExpense._id, { comment: 'President approved' }, actor, req);
     assert.strictEqual(approvedExpense.status, EXPENSE_STATUS.APPROVED);
     
-    // Verify ledger journal dated on expenseDate (not createdAt)
-    const journal = await JournalEntry.findById(approvedExpense.journalEntry);
-    assert(journal, 'Journal entry should exist after approval');
-    const expectedExpenseDate = new Date('2025-11-20T06:00:00.000Z');
-    assert.strictEqual(journal.date.getTime(), expectedExpenseDate.getTime());
+    // Verify expense approval (journal entries removed)
+    // Expense model no longer has journalEntry field
+    assert.ok(!approvedExpense.journalEntry, 'Expense should not have journalEntry field');
     
     // Verify voucher would be downloadable (check expense is approved)
     assert.strictEqual(approvedExpense.status, EXPENSE_STATUS.APPROVED);

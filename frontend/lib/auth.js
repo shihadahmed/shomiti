@@ -142,8 +142,6 @@ export const useAuthStore = create(
 
         canManageMembers: () =>
           hasPermission('members.create') || hasPermission('members.edit'),
-
-        canSeeLedger: () => hasPermission('ledger.view'),
       };
     },
     {
@@ -173,6 +171,5 @@ export function useAuth() {
     canManageFinance: state.canManageFinance,
     canApprove: state.canApprove,
     canManageMembers: state.canManageMembers,
-    canSeeLedger: state.canSeeLedger,
   }));
 }

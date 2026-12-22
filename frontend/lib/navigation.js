@@ -87,13 +87,6 @@ const NAV_SECTIONS = [
         roles: ['member'],
       },
       {
-        href: '/ledger',
-        label: 'nav.ledger',
-        defaultTitle: 'General Ledger',
-        icon: 'bookOpen',
-        roles: ['super_admin', 'treasurer'],
-      },
-      {
         href: '/approvals',
         label: 'nav.approvals',
         defaultTitle: 'Approvals',

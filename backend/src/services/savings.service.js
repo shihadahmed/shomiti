@@ -7,7 +7,6 @@ import SavingsTransaction from '../models/SavingsTransaction.js';
 import SavingsDue from '../models/SavingsDue.js';
 import Payment from '../models/Payment.js';
 import SavingsScheme from '../models/SavingsScheme.js';
-import JournalEntry from '../models/JournalEntry.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
 import {
@@ -42,7 +41,6 @@ import {
   BUSINESS_RULES,
   MEMBER_SAVINGS_ACCOUNT_STATUS,
 } from '../config/constants.js';
-import { postJournal } from './ledger.service.js';
 import {
   getSavingsSettings,
   settingsRules,
@@ -1076,29 +1074,6 @@ export async function reverseSavingsTransaction(transactionId, actor, req) {
           account.balancePaisa += txn.amountPaisa;
         }
         await account.save({ session });
-
-        const originalEntry = await JournalEntry.findOne({
-          sourceType: 'savings_transaction',
-          sourceId: txn._id,
-          description: { $not: /^Reversal:/ },
-        }).session(session);
-
-        if (originalEntry) {
-          await postJournal({
-            description: `Reversal: ${originalEntry.description}`,
-            lines: originalEntry.lines.map((line) => ({
-              code: line.code,
-              debitPaisa: line.creditPaisa,
-              creditPaisa: line.debitPaisa,
-            })),
-            sourceType: 'savings_transaction',
-            sourceId: txn._id,
-            postedBy: actor._id,
-            date: nowInDhaka(),
-            numberingDate: new Date(),
-            session,
-          });
-        }
       }
 
       const dueIds = [];
@@ -1183,28 +1158,6 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
   }
   await txn.save({ session });
 
-  const assetCode = PAYMENT_METHOD_ACCOUNTS[txn.method];
-  const journalLines = txn.type === TRANSACTION_TYPES.DEPOSIT
-    ? [
-        { code: assetCode, debitPaisa: amount },
-        { code: ACCOUNT_CODES.MEMBER_SAVINGS_PAYABLE, creditPaisa: amount },
-      ]
-    : [
-        { code: ACCOUNT_CODES.MEMBER_SAVINGS_PAYABLE, debitPaisa: amount },
-        { code: assetCode, creditPaisa: amount },
-      ];
-
-  const entry = await postJournal({
-    description: `${txn.type === TRANSACTION_TYPES.DEPOSIT ? 'Savings deposit' : 'Savings withdrawal'} ${txn.txnNo}`,
-    lines: journalLines,
-    sourceType: 'savings_transaction',
-    sourceId: txn._id,
-    postedBy: actor._id,
-    date: effectiveDate,
-    numberingDate: new Date(),
-    session,
-  });
-
   if (txn.payment) {
     const payment = await Payment.findById(txn.payment).session(session);
     if (payment) {
@@ -1216,7 +1169,7 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
     }
   }
 
-  return entry;
+  return txn;
 }
 
 export async function listPaymentSlips(query = {}) {

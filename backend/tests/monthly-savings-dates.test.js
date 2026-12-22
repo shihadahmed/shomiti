@@ -10,9 +10,7 @@ import SavingsAccount from '../src/models/SavingsAccount.js';
 import SavingsDue from '../src/models/SavingsDue.js';
 import Payment from '../src/models/Payment.js';
 import SavingsTransaction from '../src/models/SavingsTransaction.js';
-import JournalEntry from '../src/models/JournalEntry.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
-import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
 import { currentMonthlyPeriod } from '../src/services/savings.service.js';
@@ -37,7 +35,6 @@ before(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
   await mongoose.connect(mongoServer.getUri());
-  await ensureChartOfAccounts();
 
   admin = await User.create({
     name: 'Date Test Admin',
@@ -120,7 +117,7 @@ beforeEach(async () => {
 });
 
 describe('historical payment dates', () => {
-  test('a historical paidAt lands on payment, due, transaction and journal', async () => {
+  test('a historical paidAt lands on payment, due, and transaction', async () => {
     const due = await SavingsDue.create({
       dueNo: `DUE-DATE-${Date.now()}`,
       member: member._id,
@@ -148,9 +145,8 @@ describe('historical payment dates', () => {
     assert.equal(storedDue.paidAt.toISOString(), PAST_DATE.toISOString());
     const txn = await SavingsTransaction.findById(result.transaction._id);
     assert.equal(txn.postedAt.toISOString(), PAST_DATE.toISOString());
-    const entry = await JournalEntry.findOne({ sourceId: txn._id });
-    assert.equal(entry.date.toISOString(), PAST_DATE.toISOString());
-    assert.ok(entry.entryNo.startsWith(`JV-${new Date().getFullYear()}-`));
+    // Journal entries removed - verify transaction balance tracking instead
+    assert.ok(Number.isInteger(txn.balanceAfterPaisa));
   });
 
   test('a pending cash entry keeps the historical date through approval', async () => {
@@ -182,7 +178,7 @@ describe('historical payment dates', () => {
     assert.equal(storedDue.paidAt.toISOString(), PAST_DATE.toISOString());
     const txn = await SavingsTransaction.findOne({ payment: result.payment._id });
     assert.equal(txn.postedAt.toISOString(), PAST_DATE.toISOString());
-    const entry = await JournalEntry.findOne({ sourceId: txn._id });
-    assert.equal(entry.date.toISOString(), PAST_DATE.toISOString());
+    // Journal entries removed - verify transaction balance tracking instead
+    assert.ok(Number.isInteger(txn.balanceAfterPaisa));
   });
 });

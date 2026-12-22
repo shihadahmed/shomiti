@@ -60,14 +60,6 @@ const PERMISSION_CATEGORIES = [
     ],
   },
   {
-    key: 'ledger',
-    labelKey: 'perm.ledger',
-    permissions: [
-      { key: 'ledger.view', labelKey: 'perm.ledger.view' },
-      { key: 'ledger.adjust', labelKey: 'perm.ledger.adjust' },
-    ],
-  },
-  {
     key: 'meetings',
     labelKey: 'perm.meetings',
     permissions: [

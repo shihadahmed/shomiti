@@ -45,7 +45,6 @@ const expenseSchema = new mongoose.Schema(
     rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     rejectedAt: Date,
     rejectionReason: { type: String, trim: true, maxlength: 500 },
-    journalEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   },
   {

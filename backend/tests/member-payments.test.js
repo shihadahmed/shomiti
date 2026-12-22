@@ -13,7 +13,6 @@ import Payment from '../src/models/Payment.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
 import Role from '../src/models/Role.js';
 import { DEFAULT_SYSTEM_ROLES } from '../src/config/constants.js';
-import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
 import { currentMonthlyPeriod, currentHalfYearlyPeriod } from '../src/services/savings.service.js';
@@ -43,7 +42,6 @@ before(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
   await mongoose.connect(mongoServer.getUri());
-  await ensureChartOfAccounts();
   await Role.create(DEFAULT_SYSTEM_ROLES);
 
   const admin = await User.create({

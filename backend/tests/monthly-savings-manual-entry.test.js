@@ -11,7 +11,6 @@ import SavingsAccount from '../src/models/SavingsAccount.js';
 import { periodOf } from '../src/services/monthly-savings.service.js';
 import { hashPassword } from '../src/utils/password.js';
 import { createManualSavingsEntry } from '../src/services/savings.service.js';
-import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 
 const NOW = new Date('2026-12-10T06:00:00.000Z');
 const CURRENT = periodOf(NOW);
@@ -33,8 +32,6 @@ before(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
   await mongoose.connect(mongoServer.getUri());
-
-  await ensureChartOfAccounts();
 
   admin = await User.create({
     name: 'Manual Entry Test Admin',

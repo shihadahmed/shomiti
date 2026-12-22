@@ -13,7 +13,6 @@ import Payment from '../src/models/Payment.js';
 import SavingsTransaction from '../src/models/SavingsTransaction.js';
 import SavingsSettings from '../src/models/SavingsSettings.js';
 import Counter from '../src/models/Counter.js';
-import { ensureChartOfAccounts } from '../src/services/ledger.service.js';
 import { signAccessToken } from '../src/utils/jwt.js';
 import { hashPassword } from '../src/utils/password.js';
 import { updateSavingsSettings } from '../src/services/savings-settings.service.js';
@@ -46,7 +45,6 @@ before(async () => {
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
   await mongoose.connect(mongoServer.getUri());
-  await ensureChartOfAccounts();
 
   admin = await User.create({
     name: 'Payment Admin',

@@ -15,7 +15,6 @@ import SavingsTransaction from '../models/SavingsTransaction.js';
 import SavingsDue from '../models/SavingsDue.js';
 import Payment from '../models/Payment.js';
 import Expense from '../models/Expense.js';
-import JournalEntry from '../models/JournalEntry.js';
 import SchemeEnrollment from '../models/SchemeEnrollment.js';
 
 const APPLY = process.argv.includes('--apply');
@@ -543,66 +542,6 @@ async function migrateExpenseNos() {
 }
 
 /**
- * MIGRATE JOURNAL ENTRY NOS: J{YY}{MM}N{seq}
- */
-async function migrateJournalEntryNos() {
-  printer('\n=== Migrating Journal Entry Numbers ===');
-  const entries = await JournalEntry.find({}).select('_id entryNo date').lean();
-  
-  // Group by YYMM
-  const byMonth = new Map();
-  for (const entry of entries) {
-    const date = new Date(entry.date);
-    const yy = String(date.getFullYear()).slice(-2);
-    const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const key = `${yy}${mm}`;
-    if (!byMonth.has(key)) byMonth.set(key, []);
-    byMonth.get(key).push(entry);
-  }
-
-  let maxSeqByMonth = new Map();
-  const updates = [];
-
-  for (const [key, entryList] of byMonth) {
-    entryList.sort((a, b) => {
-      const numA = parseInt(a.entryNo?.match(/N(\d+)$/)?.[1] || '0', 10);
-      const numB = parseInt(b.entryNo?.match(/N(\d+)$/)?.[1] || '0', 10);
-      return numA - numB;
-    });
-
-    for (let i = 0; i < entryList.length; i++) {
-      const entry = entryList[i];
-      const newSeq = i + 1;
-      const newEntryNo = `J${key}N${newSeq}`;
-      
-      if (entry.entryNo !== newEntryNo) {
-        updates.push({ entryId: entry._id, oldNo: entry.entryNo, newNo: newEntryNo });
-        printer(`  ${entry.entryNo} -> ${newEntryNo}`);
-      }
-      maxSeqByMonth.set(key, Math.max(maxSeqByMonth.get(key) || 0, newSeq));
-    }
-  }
-
-  if (APPLY && updates.length > 0) {
-    const bulkOps = updates.map(u => ({
-      updateOne: { filter: { _id: u.entryId }, update: { $set: { entryNo: u.newNo } } },
-    }));
-    await JournalEntry.bulkWrite(bulkOps);
-    log(`Updated ${updates.length} journal entry numbers`);
-  } else if (!APPLY) {
-    log(`Would update ${updates.length} journal entry numbers`);
-  }
-
-  // Sync counters
-  for (const [key, seq] of maxSeqByMonth) {
-    await syncCounter(`jv:${key}`, seq);
-    log(`Synced counter jv:${key} to ${seq}`);
-  }
-
-  return { updates: updates.length };
-}
-
-/**
  * MIGRATE SCHEME ENROLLMENT NOS: ENR{seq} (zero-padded 2 digits)
  */
 async function migrateEnrollmentNos() {
@@ -667,7 +606,6 @@ async function main() {
       payments: await migratePaymentNos(),
       dues: await migrateDueNos(),
       expenses: await migrateExpenseNos(),
-      journalEntries: await migrateJournalEntryNos(),
       enrollments: await migrateEnrollmentNos(),
     };
 

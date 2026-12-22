@@ -19,8 +19,6 @@ import {
   EXPENSE_APPROVAL_ROLES,
   ROLES,
 } from '../config/constants.js';
-import { postJournal } from './ledger.service.js';
-
 const DHAKA_TZ = 'Asia/Dhaka';
 
 function nowInDhaka() {
@@ -159,8 +157,6 @@ export async function approveExpense(expenseId, { comment }, actor, req) {
       if (nextStatus === EXPENSE_STATUS.APPROVED) {
         exp.status = EXPENSE_STATUS.APPROVED;
         exp.currentApproverRole = null;
-        // Post to ledger
-        await postExpenseToLedger(exp, actor, session);
       } else {
         exp.status = nextStatus;
         exp.currentApproverRole = getRequiredApproverRole(nextStatus);
@@ -221,28 +217,6 @@ export async function rejectExpense(expenseId, { reason }, actor, req) {
   });
 
   return expense;
-}
-
-async function postExpenseToLedger(expense, actor, session) {
-  // Debit the expense account and credit the account the money was paid from.
-  const assetCode = PAYMENT_METHOD_ACCOUNTS[expense.paymentMethod] || PAYMENT_METHOD_ACCOUNTS.cash;
-  const expenseCode = ACCOUNT_CODES.ADMIN_EXPENSE;
-
-  const entry = await postJournal({
-    description: `Expense: ${expense.title} (${expense.expenseNo})`,
-    lines: [
-      { code: expenseCode, debitPaisa: expense.amountPaisa },
-      { code: assetCode, creditPaisa: expense.amountPaisa },
-    ],
-    sourceType: 'expense',
-    sourceId: expense._id,
-    postedBy: actor._id,
-    date: expense.expenseDate, // Use historical expense date
-    session,
-  });
-
-  expense.journalEntry = entry._id;
-  return entry;
 }
 
 export async function listExpenses(query = {}) {
@@ -310,8 +284,7 @@ export async function getExpenseById(id) {
   const expense = await Expense.findById(id)
     .populate('createdBy', 'name role')
     .populate('approvals.user', 'name role')
-    .populate('rejectedBy', 'name')
-    .populate('journalEntry');
+    .populate('rejectedBy', 'name');
   if (!expense) throw ApiError.notFound('Expense not found.', 'EXPENSE_NOT_FOUND');
   return expense;
 }

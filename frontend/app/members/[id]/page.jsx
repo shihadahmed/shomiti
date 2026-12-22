@@ -27,8 +27,8 @@ const TABS = [
   { id: 'overview', label: 'Overview', icon: 'user' },
   { id: 'savings', label: 'Savings Accounts', icon: 'wallet' },
   { id: 'payments', label: 'Payment History', icon: 'creditCard' },
+  { id: 'transactions', label: 'Transaction History', icon: 'list' },
   { id: 'documents', label: 'Documents & NID', icon: 'fileText' },
-  { id: 'ledger', label: 'Account Ledger', icon: 'bookOpen' },
 ];
 
 function shiftPeriod(period, offset) {
@@ -142,10 +142,10 @@ export default function MemberProfilePage() {
     { enabled: isAuthenticated && !!memberId && activeTab === 'documents' }
   );
 
-  const { data: ledgerData } = useApi(
-    `/ledger/member/${memberId}`,
+  const { data: transactionsData } = useApi(
+    `/members/${memberId}/transactions`,
     { limit: 20 },
-    { enabled: isAuthenticated && !!memberId && activeTab === 'ledger' }
+    { enabled: isAuthenticated && !!memberId && activeTab === 'transactions' }
   );
 
   const getOrdinalSuffix = (day) => {
@@ -1100,9 +1100,9 @@ export default function MemberProfilePage() {
     );
   };
 
-  const renderLedger = () => {
-    const entries = ledgerData?.items || [];
-    if (!entries.length) {
+  const renderTransactions = () => {
+    const transactions = transactionsData?.items || [];
+    if (!transactions.length) {
       return (
         <EmptyState
           icon="fileText"
@@ -1117,27 +1117,37 @@ export default function MemberProfilePage() {
           <thead className="bg-[#FAF7F2] text-[11px] font-bold uppercase tracking-wider text-brand-600">
             <tr>
               <th scope="col" className="px-5 py-3.5">{tr('common.date')}</th>
+              <th scope="col" className="px-4 py-3.5">{tr('common.type')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.description')}</th>
-              <th scope="col" className="px-4 py-3.5">{tr('common.debit')}</th>
-              <th scope="col" className="px-4 py-3.5">{tr('common.credit')}</th>
+              <th scope="col" className="px-4 py-3.5">{tr('common.amount')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.balance')}</th>
+              <th scope="col" className="px-4 py-3.5">{tr('common.status')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-brand-100/80 bg-white">
-            {entries.map((entry) => (
-              <tr key={entry._id} className="hover:bg-brand-50/40">
+            {transactions.map((txn) => (
+              <tr key={txn._id} className="hover:bg-brand-50/40">
                 <td className="whitespace-nowrap px-5 py-3.5 text-xs text-brand-600">
-                  {formatDate(entry.date)}
+                  {formatDate(txn.postedAt || txn.createdAt)}
                 </td>
-                <td className="px-4 py-3.5 text-sm text-brand-900">{entry.description}</td>
-                <td className="whitespace-nowrap px-4 py-3.5 font-mono text-rose-600">
-                  {entry.debit ? formatMoney(entry.debit) : '—'}
+                <td className="px-4 py-3.5 text-sm text-brand-900 capitalize">{txn.type}</td>
+                <td className="px-4 py-3.5 text-sm text-brand-700">
+                  {txn.txnNo || txn.receiptNo || '—'}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3.5 font-mono text-emerald-600">
-                  {entry.credit ? formatMoney(entry.credit) : '—'}
+                <td className="whitespace-nowrap px-4 py-3.5 font-mono text-brand-900">
+                  {formatMoney(txn.amountPaisa / 100)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-brand-900">
-                  {formatMoney(entry.runningBalance)}
+                  {txn.balanceAfterPaisa !== undefined ? formatMoney(txn.balanceAfterPaisa / 100) : '—'}
+                </td>
+                <td className="whitespace-nowrap px-4 py-3.5">
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                    txn.status === 'posted' ? 'bg-emerald-100 text-emerald-800' :
+                    txn.status === 'pending' ? 'bg-amber-100 text-amber-800' :
+                    'bg-rose-100 text-rose-800'
+                  }`}>
+                    {txn.status}
+                  </span>
                 </td>
               </tr>
             ))}
@@ -1163,10 +1173,10 @@ export default function MemberProfilePage() {
         return renderSavings();
       case 'payments':
         return renderPayments();
+      case 'transactions':
+        return renderTransactions();
       case 'documents':
         return renderDocuments();
-      case 'ledger':
-        return renderLedger();
       default:
         return (
           <MemberProfileView

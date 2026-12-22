@@ -155,19 +155,6 @@ export async function nextExpenseSeq(date = new Date()) {
 }
 
 /**
- * Monthly journal entry sequence: J{YY}{MM}N{seq}
- * Counter key: jv:{YYMM}
- */
-export async function nextJournalEntrySeq(date = new Date()) {
-  const d = new Date(date);
-  const yy = String(d.getFullYear()).slice(-2);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const key = `jv:${yy}${mm}`;
-  const sequence = await nextSequence(key);
-  return `J${yy}${mm}N${sequence}`;
-}
-
-/**
  * Global scheme enrollment sequence: ENR{seq} (zero-padded 2 digits)
  * Counter key: enr
  */
@@ -199,7 +186,6 @@ export default {
   nextMemberDueSeq,
   formatMemberDueNo,
   nextExpenseSeq,
-  nextJournalEntrySeq,
   nextEnrollmentNo,
 };
 
