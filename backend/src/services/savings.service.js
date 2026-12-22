@@ -104,50 +104,69 @@ async function checkDuplicateSavingsEntry(memberId, savingsType, period, account
   } else if (savingsType === SAVINGS_TYPES.HALF_YEARLY) {
     // Half-yearly: Check max 2 per year (H1 + H2)
     const year = periodYear(period);
-    const half = period.endsWith('H1') ? 'H1' : 'H2';
-    
-    // Check for duplicate H1/H2
-    const existingDue = await SavingsDue.findOne({
-      member: memberId,
-      savingsType: SAVINGS_TYPES.HALF_YEARLY,
-      period,
-      savingsAccount: accountId || { $exists: false },
-      status: { $in: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
-    }, null, sessionOpt);
-    
-    if (existingDue) {
-      throw ApiError.conflict(`A half-yearly savings entry for ${period} already exists.`, 'DUPLICATE_HALF_YEARLY_ENTRY');
-    }
-    
-    // Count existing half-yearly entries for this year
     const yearStart = `${year}-H1`;
     const yearEnd = `${year}-H2`;
-    const count = await SavingsDue.countDocuments({
+    const accountMatch = accountId ? { savingsAccount: accountId } : { savingsAccount: { $in: [null] } };
+
+    const dueCandidates = await SavingsDue.find({
       member: memberId,
       savingsType: SAVINGS_TYPES.HALF_YEARLY,
       period: { $in: [yearStart, yearEnd] },
-      savingsAccount: accountId || { $exists: false },
-      status: { $in: [SAVINGS_DUE_STATUS.PAID, SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE] },
-    }, sessionOpt);
-    
-    if (count >= 2) {
-      throw ApiError.conflict('Maximum of 2 half-yearly savings entries allowed per year (H1 and H2).', 'MAX_HALF_YEARLY_ENTRIES_REACHED');
-    }
-    
-    // Also check confirmed payments/transactions
-    const paymentCount = await Payment.countDocuments({
+      ...accountMatch,
+      status: { $ne: SAVINGS_DUE_STATUS.CANCELLED },
+    }, null, sessionOpt).lean();
+
+    const dueIds = dueCandidates.map((due) => due._id);
+    const payments = dueIds.length
+      ? await Payment.find({
       member: memberId,
       status: PAYMENT_STATUS.CONFIRMED,
-    }, sessionOpt).populate({
-      path: 'savingsDue',
-      match: { 
-        savingsType: SAVINGS_TYPES.HALF_YEARLY,
-        period: { $in: [yearStart, yearEnd] },
-      },
-    });
-    
-    if (paymentCount >= 2) {
-      throw ApiError.conflict('Maximum of 2 half-yearly savings payments allowed per year (H1 and H2).', 'MAX_HALF_YEARLY_ENTRIES_REACHED');
+        savingsDue: { $in: dueIds },
+      }, null, sessionOpt).lean()
+      : [];
+
+    const paymentIds = payments.map((payment) => payment._id);
+    const transactionIds = payments.map((payment) => payment.transaction).filter(Boolean);
+    const transactions = dueIds.length && (transactionIds.length || paymentIds.length)
+      ? await SavingsTransaction.find({
+          member: memberId,
+          status: TRANSACTION_STATUS.POSTED,
+          $or: [
+            ...(transactionIds.length ? [{ _id: { $in: transactionIds } }] : []),
+            ...(paymentIds.length ? [{ payment: { $in: paymentIds } }] : []),
+          ],
+        }, null, sessionOpt).lean()
+      : [];
+
+    const linkedDueIds = new Set();
+    for (const payment of payments) {
+      const dueId = String(payment.savingsDue);
+      const transaction = transactions.find((txn) => (
+        String(txn._id) === String(payment.transaction)
+        || (payment._id && String(txn.payment) === String(payment._id))
+      ));
+      if (!transaction) continue;
+      if (transaction.savingsDue && String(transaction.savingsDue) !== dueId) continue;
+      linkedDueIds.add(dueId);
+    }
+
+    const activeDueIds = new Set();
+    for (const due of dueCandidates) {
+      const dueId = String(due._id);
+      if (due.status === SAVINGS_DUE_STATUS.DUE || due.status === SAVINGS_DUE_STATUS.OVERDUE) {
+        if (!due.payment || linkedDueIds.has(dueId)) activeDueIds.add(dueId);
+      } else if (due.status === SAVINGS_DUE_STATUS.PAID && linkedDueIds.has(dueId)) {
+        activeDueIds.add(dueId);
+      }
+    }
+
+    const activeForPeriod = dueCandidates.filter((due) => activeDueIds.has(String(due._id)));
+    if (activeForPeriod.some((due) => due.period === period)) {
+      throw ApiError.conflict(`A half-yearly savings entry for ${period} already exists.`, 'DUPLICATE_HALF_YEARLY_ENTRY');
+    }
+
+    if (activeForPeriod.length >= 2) {
+      throw ApiError.conflict('Maximum of 2 half-yearly savings entries allowed per year (H1 and H2).', 'MAX_HALF_YEARLY_ENTRIES_REACHED');
     }
     
   } else if (savingsType === SAVINGS_TYPES.ONE_TIME) {
@@ -1499,7 +1518,7 @@ export async function createManualHalfYearlyEntry(payload, actor, req, { idempot
     member: memberId,
     savingsType: SAVINGS_TYPES.HALF_YEARLY,
     period,
-    savingsAccount: accountId || { $exists: false },
+    savingsAccount: accountId ? accountId : { $in: [null] },
   });
 
   if (due) {
