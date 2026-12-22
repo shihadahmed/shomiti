@@ -138,7 +138,7 @@ export default function DashboardPage() {
           title={tr('dashboard.funds')}
           subtitle={tr('dashboard.subtitle')}
         />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {statCards.map((card, index) => (
             <StatCard
               key={card.label}
