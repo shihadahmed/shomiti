@@ -35,6 +35,7 @@ const en = {
 
   'shell.searchPlaceholder': 'Search pages, members, documents...',
   'shell.searchPagesPlaceholder': 'Search pages...',
+  'shell.searchCompactPlaceholder': 'Search…',
   'shell.searchOpen': 'Open search',
   'shell.clearSearch': 'Clear search',
   'shell.searchQuickLinks': 'Quick links',
@@ -1825,6 +1826,7 @@ const bn = {
 
   'shell.searchPlaceholder': 'পৃষ্ঠা, সদস্য, নথি, লেনদেন খুঁজুন...',
   'shell.searchPagesPlaceholder': 'পৃষ্ঠা খুঁজুন...',
+  'shell.searchCompactPlaceholder': 'খুঁজুন…',
   'shell.searchOpen': 'সার্চ খুলুন',
   'shell.clearSearch': 'সার্চ মুছুন',
   'shell.searchQuickLinks': 'দ্রুত লিংক',

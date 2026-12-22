@@ -76,6 +76,7 @@ function SearchField({
   placeholder,
   clearLabel,
   loading = false,
+  compact = false,
 }) {
   return (
     <div className="relative w-full">
@@ -88,7 +89,9 @@ function SearchField({
         onFocus={onFocus}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        className="input pl-9 pr-9 text-sm"
+        className={`input pl-9 pr-9 text-sm ${
+          compact ? 'h-9 rounded-lg border-brand-200/70 bg-brand-50/60 py-0 shadow-none focus:bg-white' : ''
+        }`}
         autoComplete="off"
         role="searchbox"
         aria-label={placeholder}
@@ -448,7 +451,7 @@ export default function GlobalSearch({ className = '' }) {
 
   useEffect(() => {
     function handleResize() {
-      if (window.innerWidth >= 768) {
+      if (window.innerWidth >= 1024) {
         setMobileOpen(false);
       } else {
         setOpen(false);
@@ -500,10 +503,11 @@ export default function GlobalSearch({ className = '' }) {
   const searchPlaceholder = sources.length > 0
     ? tr('shell.searchPlaceholder')
     : tr('shell.searchPagesPlaceholder');
+  const compactPlaceholder = tr('shell.searchCompactPlaceholder');
 
   return (
-    <div className={`relative ${className}`}>
-      <div ref={desktopRef} className="relative hidden md:block">
+    <div className="relative flex shrink-0 items-center justify-end">
+      <div ref={desktopRef} className={`relative hidden lg:block ${className}`}>
         <SearchField
           inputRef={desktopInputRef}
           value={query}
@@ -517,13 +521,14 @@ export default function GlobalSearch({ className = '' }) {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
-          placeholder={searchPlaceholder}
+          placeholder={compactPlaceholder}
           clearLabel={tr('shell.clearSearch')}
           loading={loading || searchPending}
+          compact
         />
 
         {open && (
-          <div className="absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-brand-200 bg-white shadow-xl">
+          <div className="absolute right-0 top-full z-50 mt-3.5 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-brand-200/80 bg-white shadow-xl">
             <ResultsPanel
               query={query}
               groups={groups}
@@ -544,15 +549,15 @@ export default function GlobalSearch({ className = '' }) {
 
       <button
         type="button"
-        className="btn-icon text-brand-500 hover:bg-brand-100 md:hidden"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-brand-700 transition-colors hover:bg-brand-50 hover:text-brand-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-700/30 lg:hidden"
         onClick={() => setMobileOpen(true)}
         aria-label={tr('shell.searchOpen')}
       >
-        <Icon name="search" />
+        <Icon name="search" className="h-5 w-5" />
       </button>
 
       {mobileOpen && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[70] flex flex-col bg-white md:hidden">
+        <div className="fixed inset-0 z-[70] flex flex-col bg-white lg:hidden">
           <div className="flex h-16 shrink-0 items-center gap-2 border-b border-brand-200 px-3">
             <div className="min-w-0 flex-1">
               <SearchField
