@@ -66,9 +66,9 @@ function periodMonthKey(period) {
 }
 
 /** Check for duplicate savings entries based on type rules.
- * Monthly: max 1 per YYYY-MM
- * Half-yearly: max 2 per YYYY (1 H1 + 1 H2)
- * One-time: max 1 per YYYY-MM
+- Monthly: max 1 per YYYY-MM
+- Half-yearly: max 2 per YYYY (1 H1 + 1 H2)
+- One-time: max 1 per YYYY-MM
  */
 async function checkDuplicateSavingsEntry(memberId, savingsType, period, accountId = null, session = null) {
   const sessionOpt = session ? { session } : {};
@@ -268,7 +268,7 @@ function monthlyDueDate(period, dueDay = BUSINESS_RULES.MONTHLY_DUE_DAY) {
 }
 
 /**
- * In-memory automation state.
+- In-memory automation state.
  */
 const cooldowns = {
   monthly: 0,
@@ -636,6 +636,49 @@ export async function generateDuesForPeriod(
 ) {
   const { dues } = await ensureDuesForPeriod(savingsType, period, actor, req, options);
   return dues;
+}
+
+/**
+ * Recalculate running balanceAfterPaisa for all posted transactions
+ * of a savings account and sync SavingsAccount.balancePaisa.
+ */
+export async function recalculateAccountBalance(accountId, session = null) {
+  const sessionOpt = session ? { session } : {};
+  const txns = await SavingsTransaction.find({
+    account: accountId,
+    status: TRANSACTION_STATUS.POSTED,
+  })
+    .sort({ postedAt: 1, createdAt: 1 })
+    .session(session || null);
+
+  let runningBalance = 0;
+  for (const txn of txns) {
+    if (
+      txn.type === TRANSACTION_TYPES.DEPOSIT
+      || txn.type === TRANSACTION_TYPES.INTEREST
+      || txn.type === 'adjustment'
+    ) {
+      runningBalance += txn.amountPaisa;
+    } else if (
+      txn.type === TRANSACTION_TYPES.WITHDRAWAL
+      || txn.type === 'fee'
+    ) {
+      runningBalance -= txn.amountPaisa;
+    }
+
+    if (txn.balanceAfterPaisa !== runningBalance) {
+      txn.balanceAfterPaisa = runningBalance;
+      await txn.save(sessionOpt);
+    }
+  }
+
+  await SavingsAccount.updateOne(
+    { _id: accountId },
+    { $set: { balancePaisa: runningBalance } },
+    sessionOpt,
+  );
+
+  return runningBalance;
 }
 
 /** Pay a SavingsDue - MUST pay full amount (principal + late fee) */
@@ -1089,6 +1132,9 @@ export async function reverseSavingsTransaction(transactionId, actor, req) {
 
       await SavingsTransaction.deleteOne({ _id: txn._id }, { session });
 
+      // Recalculate running balanceAfterPaisa and sync SavingsAccount.balancePaisa
+      await recalculateAccountBalance(txn.account, session);
+
       await writeAudit({
         actor: actor._id,
         action: 'savings.transaction.reversed',
@@ -1325,8 +1371,8 @@ export async function createOfflinePayment(payload, actor, req, { idempotencyKey
 }
 
 /**
- * Manual savings entry for any member (staff with savings.manual_entry_all permission).
- * Never injects default note text when note is left blank.
+- Manual savings entry for any member (staff with savings.manual_entry_all permission).
+- Never injects default note text when note is left blank.
  */
 export async function createManualSavingsEntry(payload, actor, req, { idempotencyKey, accountId } = {}) {
   const {
@@ -2274,8 +2320,10 @@ export default {
   ensureCurrentPeriodDues,
   currentMonthlyPeriod,
   currentHalfYearlyPeriod,
+  recalculateAccountBalance,
   paySavingsDue,
   verifyPayment,
+  reverseSavingsTransaction,
   listPaymentSlips,
   getPaymentSlipById,
   listDues,
