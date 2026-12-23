@@ -4,9 +4,10 @@ import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost, apiPatch, apiDelete } from '@/lib/useApi';
+import { useApi, apiPost, apiPatch } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import RoleModal from '@/components/ui/RoleModal';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import {
   Icon, Button, PageHeader, EmptyState, LoadingSpinner,
   Badge, Table, TableHeader, TableBody, TableRow, TableCell,
@@ -210,29 +211,6 @@ export default function RolesPage() {
     }
   };
 
-  const handleDeleteRole = async (role) => {
-    if (role.name === 'super_admin') {
-      toast.error('Super Admin role cannot be deleted.');
-      return;
-    }
-    if (role.isSystemLocked) {
-      toast.error(tr('roles.systemRoleProtected'));
-      return;
-    }
-    if (role.userCount > 0) {
-      toast.error(tr('roles.cannotDeleteInUse', { count: role.userCount }));
-      return;
-    }
-    if (!window.confirm(tr('roles.confirmDelete'))) return;
-    try {
-      await apiDelete(`/roles/${role._id}`);
-      toast.success(tr('roles.deleted'));
-      reloadRoles();
-    } catch (err) {
-      toast.error(err?.message || tr('error.generic'));
-    }
-  };
-
   const togglePermission = (permKey) => {
     setRoleForm((prev) => ({
       ...prev,
@@ -355,9 +333,15 @@ export default function RolesPage() {
                             <Icon name="edit" className="h-4 w-4" />
                           </Button>
                           {!r.isSystemLocked && (
-                            <Button variant="ghost" size="sm" className="text-red-600" onClick={() => handleDeleteRole(r)}>
-                              <Icon name="trash" className="h-4 w-4" />
-                            </Button>
+                            <PermanentDeleteButton
+                              entity="roles"
+                              id={r._id}
+                              endpoint={`/roles/${r._id}`}
+                              label={r.name}
+                              recordType="Role"
+                              onDeleted={reloadRoles}
+                              successMessage={tr('roles.deleted')}
+                            />
                           )}
                         </div>
                       </TableCell>

@@ -6,6 +6,7 @@ import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
 import { useApi, apiPost } from '@/lib/useApi';
 import AppShell, { decrementApprovalsTotal } from '@/components/layout/AppShell';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import {
   Icon,
   Button,
@@ -507,14 +508,23 @@ export default function ApprovalsPage() {
                             {slip.createdBy?.name || '-'}
                           </td>
                           <td className="td py-3.5 text-right">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => openSlipReview(slip)}
-                              aria-label={tr('approvals.review')}
-                            >
-                              {tr('approvals.review')}
-                            </Button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openSlipReview(slip)}
+                                aria-label={tr('approvals.review')}
+                              >
+                                {tr('approvals.review')}
+                              </Button>
+                              <PermanentDeleteButton
+                                entity="payments"
+                                id={slip._id}
+                                label={slip.paymentNo}
+                                recordType="Payment"
+                                onDeleted={() => reloadSlips?.()}
+                              />
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -632,14 +642,16 @@ export default function ApprovalsPage() {
                             </span>
                           </td>
                           <td className="td py-3.5 text-right">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => openRequestReview(request)}
-                              aria-label={tr('approvals.review')}
-                            >
-                              {tr('approvals.review')}
-                            </Button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openRequestReview(request)}
+                                aria-label={tr('approvals.review')}
+                              >
+                                {tr('approvals.review')}
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       ))}

@@ -28,6 +28,7 @@ import {
 import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
 import { ManualEntryModal } from '@/components/savings/ManualEntryModal';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 
 const TRANSACTION_TYPES = [
   { value: '', label: 'All Types' },
@@ -513,16 +514,28 @@ export default function SavingsPage() {
                           {txn.createdBy?.name || 'System'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                          {(hasRole('super_admin') || hasRole('treasurer')) && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-rose-700"
-                              onClick={() => handleReverseTransaction(txn)}
-                            >
-                              Reverse
-                            </Button>
-                          )}
+                          <div className="flex items-center justify-end gap-1">
+                            {(hasRole('super_admin') || hasRole('treasurer')) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-rose-700"
+                                onClick={() => handleReverseTransaction(txn)}
+                              >
+                                Reverse
+                              </Button>
+                            )}
+                            <PermanentDeleteButton
+                              entity="savings-transactions"
+                              id={txn._id}
+                              label={txn.receiptNo}
+                              recordType="Savings Transaction"
+                              onDeleted={() => {
+                                reload();
+                                reloadMonthly?.();
+                              }}
+                            />
+                          </div>
                         </td>
                       </tr>
                     );

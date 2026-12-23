@@ -12,6 +12,7 @@ import { toast } from 'react-toastify';
 import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, formatMoney, formatDate, StatusBadge, Pagination, SearchInput, FilterBar, Modal } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
 import { MonthlyPeriodSelector } from '@/components/savings/MonthlyPeriodSelector';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 
 const SAVINGS_TYPES = [
   { value: '', label: 'All' },
@@ -343,6 +344,13 @@ export default function DuesPage() {
                               <Icon name="shield" className="h-4 w-4" />
                             </Link>
                           )}
+                          <PermanentDeleteButton
+                            entity="savings-dues"
+                            id={due._id}
+                            label={due.dueNo}
+                            recordType="Savings Due"
+                            onDeleted={reload}
+                          />
                         </div>
                       </td>
                     </tr>
