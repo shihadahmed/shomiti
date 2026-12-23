@@ -14,6 +14,7 @@ import notificationRoutes from './notification.routes.js';
 import uploadRoutes from './upload.routes.js';
 import reportRoutes from './report.routes.js';
 import cronRoutes from './cron.routes.js';
+import hardDeleteRoutes from './hardDelete.routes.js';
 
 const router = Router();
 
@@ -36,5 +37,6 @@ router.use('/notifications', notificationRoutes);
 router.use('/upload', uploadRoutes);
 router.use('/reports', reportRoutes);
 router.use('/cron', cronRoutes);
+router.use('/admin/permanent', hardDeleteRoutes);
 
 export default router;
