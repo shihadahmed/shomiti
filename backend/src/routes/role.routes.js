@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { requirePermission } from '../middleware/authorize.js';
+import { requirePermission, requireRoles } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { ROLES } from '../config/constants.js';
 import {
@@ -20,6 +20,6 @@ router.get('/', requirePermission('roles.view'), listRolesQueryRules, validate, 
 router.post('/', requirePermission('roles.create'), createRoleRules, validate, roleController.createRole);
 router.get('/:id', requirePermission('roles.view'), roleIdParam, validate, roleController.getRole);
 router.put('/:id', requirePermission('roles.update'), updateRoleRules, validate, roleController.updateRole);
-router.delete('/:id', requirePermission('roles.delete'), roleIdParam, validate, roleController.deleteRole);
+router.delete('/:id', requireRoles(ROLES.SUPER_ADMIN), roleIdParam, validate, roleController.deleteRole);
 
 export default router;

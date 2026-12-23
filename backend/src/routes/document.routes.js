@@ -40,7 +40,7 @@ router.get('/:id/file', documentIdParam, validate, documentController.download);
 router.get('/:id/preview', documentIdParam, validate, documentController.preview);
 router.delete(
   '/:id',
-  requireRoles(ROLES.SUPER_ADMIN, ROLES.GENERAL_SECRETARY),
+  requireRoles(ROLES.SUPER_ADMIN),
   documentIdParam,
   validate,
   documentController.remove,
