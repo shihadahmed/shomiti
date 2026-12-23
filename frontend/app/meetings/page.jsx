@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiGet, apiPost, apiDelete, describeApiError } from '@/lib/useApi';
+import { useApi, apiGet, apiPost, describeApiError } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import { toast } from 'react-toastify';
@@ -99,6 +99,7 @@ function isNew(createdAt) {
 }
 
 export default function MeetingsPage() {
+  const router = useRouter();
   const { tr, lang } = useLang();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -390,10 +391,18 @@ export default function MeetingsPage() {
               const isNewItem = isNew(doc.createdAt);
 
               return (
-                <Link
+                <div
                   key={doc._id}
-                  href={`/meetings/${doc._id}`}
-                  className={`group relative flex flex-col sm:flex-row items-start gap-4 p-4 sm:p-5 bg-white rounded-2xl border border-slate-200/80 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${accent.borderHover} border-l-4 ${accent.border}`}
+                  role="link"
+                  tabIndex={0}
+                  onClick={() => router.push(`/meetings/${doc._id}`)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      router.push(`/meetings/${doc._id}`);
+                    }
+                  }}
+                  className={`group relative flex cursor-pointer flex-col sm:flex-row items-start gap-4 p-4 sm:p-5 bg-white rounded-2xl border border-slate-200/80 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${accent.borderHover} border-l-4 ${accent.border}`}
                   style={{ borderLeftWidth: '4px' }}
                 >
                   {/* Left Date Badge - Solid colored square */}
@@ -454,12 +463,12 @@ export default function MeetingsPage() {
                   </div>
 
                   {/* Right Action Button - Soft tinted circle with hover fill */}
-                  <div className="flex-shrink-0 flex items-center justify-center sm:justify-end w-full sm:w-auto mt-4 sm:mt-0">
+                  <div className="flex-shrink-0 flex items-center justify-center sm:justify-end gap-2 w-full sm:w-auto mt-4 sm:mt-0">
                     <div className={`group relative h-10 w-10 rounded-full transition-all duration-200 flex items-center justify-center ${accent.light} ${accent.border.replace('border-', 'text-').replace('500', '600')} ${accent.btnHoverBg} ${accent.btnHoverText}`} aria-hidden="true">
                       <Icon name="chevronRight" className={`h-5 w-5 transition-transform duration-200 group-hover:translate-x-0.5 ${accent.border.replace('border-', 'text-').replace('500', '600')} ${accent.btnHoverText}`} />
                     </div>
                   </div>
-                </Link>
+                </div>
               );
             })}
 

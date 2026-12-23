@@ -412,14 +412,16 @@ function EnrollmentListView({ enrollments, meta, loading, error, onEnroll, page,
                   {enrollment.isOverdue && <span className="ml-1 badge badge-red">{tr('status.overdue')}</span>}
                 </td>
                 <td className="td">
-                  <button
-                    type="button"
-                    className="btn-primary text-xs px-3 py-1.5"
-                    onClick={() => onEnroll(enrollment.member?._id)}
-                    aria-label={tr('schemes.enroll')}
-                  >
-                    {tr('schemes.enroll')}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn-primary text-xs px-3 py-1.5"
+                      onClick={() => onEnroll(enrollment.member?._id)}
+                      aria-label={tr('schemes.enroll')}
+                    >
+                      {tr('schemes.enroll')}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

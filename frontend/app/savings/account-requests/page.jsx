@@ -184,29 +184,31 @@ export default function SavingsAccountRequestsPage() {
                       </TableCell>
                       <TableCell>{getStatusBadge(app.status)}</TableCell>
                       <TableCell className="text-right">
-                        {app.status === 'pending' && (
-                          <div className="flex justify-end items-center gap-2">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => {
-                                setRejectingId(app._id);
-                                setRejectModalOpen(true);
-                              }}
-                            >
-                              <Icon name="x" className="h-4 w-4 mr-1.5" />
-                              {tr('savings.accountRequests.reject')}
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleApprove(app._id)}
-                            >
-                              <Icon name="check" className="h-4 w-4 mr-1.5" />
-                              {tr('savings.accountRequests.approve')}
-                            </Button>
-                          </div>
-                        )}
+                        <div className="flex justify-end items-center gap-2">
+                          {app.status === 'pending' && (
+                            <>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  setRejectingId(app._id);
+                                  setRejectModalOpen(true);
+                                }}
+                              >
+                                <Icon name="x" className="h-4 w-4 mr-1.5" />
+                                {tr('savings.accountRequests.reject')}
+                              </Button>
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => handleApprove(app._id)}
+                              >
+                                <Icon name="check" className="h-4 w-4 mr-1.5" />
+                                {tr('savings.accountRequests.approve')}
+                              </Button>
+                            </>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}

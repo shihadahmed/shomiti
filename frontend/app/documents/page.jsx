@@ -4,7 +4,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiGet, apiPost, apiDelete } from '@/lib/useApi';
+import { useApi, apiGet, apiPost } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import { toast } from 'react-toastify';
@@ -184,17 +184,6 @@ export default function DocumentsPage() {
     }
   };
 
-  const handleDelete = async (docId) => {
-    if (!window.confirm(tr('documents.deleteConfirm'))) return;
-    try {
-      await apiDelete(`/documents/${docId}`);
-      toast.success(tr('toast.deleted'));
-      reload();
-    } catch (requestError) {
-      toast.error(requestError?.message || tr('error.generic'));
-    }
-  };
-
   if (!mounted || checking) {
     return (
       <AppShell>
@@ -303,14 +292,6 @@ export default function DocumentsPage() {
                             aria-label={tr('documents.download')}
                           >
                             <Icon name="download" className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-icon h-8 w-8 text-red-500 hover:bg-red-100"
-                            onClick={() => handleDelete(doc._id)}
-                            aria-label={tr('common.delete')}
-                          >
-                            <Icon name="trash" className="h-4 w-4" />
                           </button>
                         </div>
                       </td>
