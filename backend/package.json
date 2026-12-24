@@ -17,6 +17,7 @@
     "migrate:fix-roles": "node src/scripts/fix-role-permissions.js",
     "migrate:default-accounts": "node src/scripts/migrate-default-savings-accounts.js",
     "migrate:all-ids": "node src/scripts/migrate-all-ids.js",
+    "migrate:soft-delete": "node src/scripts/migrate-soft-delete.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "engines": {

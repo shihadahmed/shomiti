@@ -43,7 +43,10 @@ const savingsDueSchema = new mongoose.Schema(
   },
 );
 
-savingsDueSchema.index({ member: 1, savingsAccount: 1, savingsType: 1, period: 1 }, { unique: true });
+savingsDueSchema.index(
+  { member: 1, savingsAccount: 1, savingsType: 1, period: 1 },
+  { unique: true, partialFilterExpression: { deletedAt: null }, name: 'uniq_active_due_schedule' },
+);
 savingsDueSchema.index({ status: 1, dueDate: 1 });
 
 savingsDueSchema.virtual('principal').get(function principal() {
