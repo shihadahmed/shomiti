@@ -458,6 +458,60 @@ async function deleteLinkedNotifications({
   return result.deletedCount || 0;
 }
 
+/** Build the linked-notification $or filter from claim params, or null when empty. */
+export function buildLinkedNotificationFilter(params = {}) {
+  const {
+    paymentIds = [],
+    receiptNos = [],
+    dueIds = [],
+    userIds = [],
+    documentIds = [],
+    memberIds = [],
+    memberCodes = [],
+    accountIds = [],
+  } = params;
+  const conditions = [];
+  const addIdMetadata = (metadataPath, ids) => {
+    const values = idVariants(ids);
+    if (values.length) conditions.push({ [metadataPath]: { $in: values } });
+  };
+
+  addIdMetadata('metadata.paymentId', paymentIds);
+  addIdMetadata('metadata.dueId', dueIds);
+  addIdMetadata('metadata.userId', userIds);
+  addIdMetadata('metadata.documentId', documentIds);
+  addIdMetadata('metadata.mentionedMemberId', memberIds);
+  addIdMetadata('metadata.memberId', memberIds);
+  addIdMetadata('metadata.accountId', accountIds);
+  addIdMetadata('metadata.savingsAccountId', accountIds);
+  addIdMetadata('metadata.memberSavingsAccountId', accountIds);
+
+  const receipts = uniqueText(receiptNos, true);
+  if (receipts.length) {
+    conditions.push({
+      'metadata.receiptNo': {
+        $in: receipts.map((receiptNo) => new RegExp(`^${escapeRegex(receiptNo)}$`, 'i')),
+      },
+    });
+  }
+  const linkedUserIds = uniqueIds(userIds);
+  if (linkedUserIds.length) conditions.push({ user: { $in: linkedUserIds } });
+
+  const codes = uniqueText(memberCodes);
+  if (codes.length) conditions.push({ 'metadata.memberCode': { $in: codes } });
+
+  if (!conditions.length) return null;
+  return { $or: conditions };
+}
+
+/** Find linked notifications (active scope by default; withDeleted when requested). */
+export async function findLinkedNotifications(params, session, options = {}) {
+  const { includeDeleted = false } = options;
+  const filter = buildLinkedNotificationFilter(params);
+  if (!filter) return [];
+  return Notification.find(filter, null, queryOptions(session, includeDeleted));
+}
+
 async function filterUnusedFiles(files, session) {
   if (!files.length) return files;
   const paymentFiles = files.filter((file) => file.source === 'payment');

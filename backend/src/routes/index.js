@@ -15,6 +15,7 @@ import uploadRoutes from './upload.routes.js';
 import reportRoutes from './report.routes.js';
 import cronRoutes from './cron.routes.js';
 import hardDeleteRoutes from './hardDelete.routes.js';
+import recordRoutes from './record.routes.js';
 
 const router = Router();
 
@@ -24,6 +25,7 @@ router.get('/system/stream', systemStream);
 router.post('/system/refresh-db', refreshDbHealth);
 
 router.use('/auth', authRoutes);
+router.use('/records', recordRoutes);
 router.use('/members', memberRoutes);
 router.use('/savings', savingsRoutes);
 router.use('/approvals', approvalRoutes);
