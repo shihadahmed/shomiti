@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
 import DeletionBatch from '../src/models/DeletionBatch.js';
 import { withDeleted } from '../src/utils/softDeleteScope.js';
 import { setupRecordTestEnv } from './helpers/record-fixtures.js';
+import { ROLES } from '../src/config/constants.js';
+import { signAccessToken } from '../src/utils/jwt.js';
 
 let env;
 
@@ -350,5 +352,243 @@ describe('soft delete savings-dues root', () => {
     assert.ok(await env.mongoose.model('Payment').findById(p2._id));
     assert.ok(await env.mongoose.model('SavingsTransaction').findById(t2._id));
     assert.strictEqual(await env.mongoose.model('SavingsDue').findById(due._id), null);
+  });
+});
+
+describe('soft delete savings-accounts root', () => {
+  test('tags account, txns, payments, orphan dues, approvals and notifications; recalculates root balance; surviving account untouched', async () => {
+    const member = await env.makeMember();
+    const account1 = await env.makeAccount(member);
+    const entry = await env.seedPaidEntry({ member, account: account1 });
+    const account2 = await env.makeAccount(member);
+    await env.seedPaidEntry({ member, account: account2, amountPaisa: 50000 });
+    const approval = await env.seedApproval('savings_due', entry.due._id);
+    const dueNotice = await env.seedNotification(env.admin._id, {
+      metadata: { dueId: String(entry.due._id) },
+    });
+
+    const res = await env.softDelete('savings-accounts', account1._id, env.tokens.treasurer);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.root.deletedAsRoot, true);
+    assert.strictEqual(res.body.data.deleted.savingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 1);
+
+    assert.strictEqual(await env.mongoose.model('SavingsAccount').findById(account1._id), null);
+    assert.strictEqual(await env.mongoose.model('SavingsTransaction').findById(entry.txn._id), null);
+    assert.strictEqual(await env.mongoose.model('Payment').findById(entry.payment._id), null);
+    assert.strictEqual(await env.mongoose.model('SavingsDue').findById(entry.due._id), null);
+    assert.strictEqual(await env.mongoose.model('ApprovalRequest').findById(approval._id), null);
+    assert.strictEqual(await env.mongoose.model('Notification').findById(dueNotice._id), null);
+
+    const surviving = await env.mongoose.model('SavingsAccount').findById(account2._id);
+    assert.ok(surviving);
+    assert.strictEqual(surviving.balancePaisa, 50000);
+
+    assert.ok(
+      res.body.data.meta.touchedAccountIds.map(String).includes(String(account1._id)),
+    );
+  });
+});
+
+describe('soft delete member-savings-accounts root', () => {
+  test('tags MSA root, dues, payments and txns; dues keep fields; ledger account recalculated', async () => {
+    const member = await env.makeMember();
+    const account = await env.makeAccount(member);
+    const msa = await env.makeMemberAccount(member);
+    const { due, payment, txn } = await env.seedPaidEntry({
+      member,
+      account,
+      memberAccount: msa,
+      amountPaisa: 100000,
+    });
+    // a second cancelled due on the same MSA, kept untouched
+    const cancelledDue = await env.makeDue(member, {
+      savingsAccount: msa._id,
+      status: 'cancelled',
+      paidAt: null,
+      payment: null,
+    });
+    const approval = await env.seedApproval('savings_due', due._id);
+    const dueNotice = await env.seedNotification(env.admin._id, {
+      metadata: { dueId: String(due._id) },
+    });
+
+    const res = await env.softDelete(
+      'member-savings-accounts',
+      msa._id,
+      env.tokens.treasurer,
+    );
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.root.deletedAsRoot, true);
+    assert.strictEqual(res.body.data.deleted.memberSavingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 2);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 1);
+
+    const keptMsa = await env.mongoose.model('MemberSavingsAccount').findById(msa._id, null, withDeleted());
+    assert.strictEqual(keptMsa.deletedAsRoot, true);
+    assert.strictEqual(await env.mongoose.model('SavingsDue').findById(due._id), null);
+    assert.strictEqual(await env.mongoose.model('SavingsDue').findById(cancelledDue._id), null);
+    assert.strictEqual(await env.mongoose.model('Payment').findById(payment._id), null);
+    assert.strictEqual(await env.mongoose.model('SavingsTransaction').findById(txn._id), null);
+
+    // cancelled due fields untouched (not repointed)
+    const cancelledWithDeleted = await env.mongoose.model('SavingsDue').findById(cancelledDue._id, null, withDeleted());
+    assert.strictEqual(cancelledWithDeleted.status, 'cancelled');
+
+    const ledger = await env.mongoose.model('SavingsAccount').findById(account._id);
+    assert.ok(ledger);
+    assert.strictEqual(ledger.balancePaisa, 0);
+    assert.ok(
+      res.body.data.meta.touchedAccountIds.map(String).includes(String(account._id)),
+    );
+  });
+});
+
+describe('soft delete members root', () => {
+  async function buildMemberWithLinkedUsers() {
+    const member = await env.makeMember();
+    // active user linked via member.userId
+    const activeUser = await env.createUser(ROLES.MEMBER);
+    member.userId = activeUser._id;
+    await member.save();
+    // inactive user linked via user.memberId (unique, so only this user carries it)
+    const inactiveUser = await env.createUser(ROLES.TREASURER, {
+      memberId: member._id,
+      isActive: false,
+    });
+    return { member, activeUser, inactiveUser };
+  }
+
+  test('tags member and all active linked docs; deactivates linked users; audit member.soft_deleted', async () => {
+    const { member, activeUser, inactiveUser } = await buildMemberWithLinkedUsers();
+    const actor = env.users.treasurer;
+
+    const account = await env.makeAccount(member);
+    const msa = await env.makeMemberAccount(member);
+    const entry = await env.seedPaidEntry({ member, account, memberAccount: msa });
+    const reminder = await env.seedReminder(member);
+    const scheme = await env.makeScheme('monthly');
+    const enrollment = await env.makeEnrollment(member, scheme);
+    const document = await env.seedDocument({ member: member._id });
+    const otherDoc = await env.seedDocument({ mentionedMember: member._id });
+    const approval = await env.seedApproval('savings_due', entry.due._id);
+    const payNotice = await env.seedNotification(activeUser._id, {
+      metadata: { paymentId: String(entry.payment._id) },
+    });
+    const memberNotice = await env.seedNotification(activeUser._id, {
+      metadata: { memberId: String(member._id) },
+    });
+    const slipFile = await env.makeLocalTempFile('private');
+    entry.payment.slipUrl = slipFile.url;
+    await entry.payment.save();
+
+    const res = await env.softDelete('members', member._id, env.tokens.treasurer);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.root.deletedAsRoot, true);
+    assert.strictEqual(res.body.data.deleted.members, 1);
+    assert.strictEqual(res.body.data.deleted.users, 2);
+    assert.strictEqual(res.body.data.deleted.savingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.memberSavingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.savingsReminders, 1);
+    assert.strictEqual(res.body.data.deleted.schemeEnrollments, 1);
+    assert.strictEqual(res.body.data.deleted.documents, 2);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 2);
+
+    const batchId = res.body.data.batchId;
+    const batch = await DeletionBatch.findById(batchId);
+    assert.ok(batch);
+    assert.deepStrictEqual(
+      batch.affected.users.map((u) => ({ user: String(u.user), wasActive: u.wasActive })),
+      [
+        { user: String(activeUser._id), wasActive: true },
+        { user: String(inactiveUser._id), wasActive: false },
+      ],
+    );
+
+    // u1 deactivated and tokenVersion incremented
+    const u1After = await env.mongoose.model('User').findById(activeUser._id).select('+tokenVersion');
+    assert.strictEqual(u1After.isActive, false);
+    assert.strictEqual(u1After.tokenVersion, 1);
+
+    // u2 already inactive, tokenVersion unchanged (0)
+    const u2After = await env.mongoose.model('User').findById(inactiveUser._id).select('+tokenVersion');
+    assert.strictEqual(u2After.isActive, false);
+    assert.strictEqual(u2After.tokenVersion, 0);
+
+    // files retained
+    assert.strictEqual(await env.pathExists(slipFile.absolutePath), true);
+
+    // audit
+    const audit = await env.mongoose.model('AuditLog').findOne({
+      action: 'member.soft_deleted',
+      entityType: 'Member',
+      entityId: member._id,
+    });
+    assert.ok(audit);
+  });
+
+  test('self-deletion guard: member linked to actor -> 400 SELF_DELETION_FORBIDDEN', async () => {
+    const { member, activeUser } = await buildMemberWithLinkedUsers();
+    await env.makeAccount(member);
+    // activeUser is a treasurer; use its token to soft delete its own member
+    const actorUser = await env.mongoose.model('User').findById(activeUser._id);
+    actorUser.role = ROLES.TREASURER;
+    await actorUser.save();
+    const actorToken = signAccessToken(actorUser);
+
+    const res = await env.softDelete('members', member._id, actorToken);
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.body.error.code, 'SELF_DELETION_FORBIDDEN');
+    assert.ok(await env.mongoose.model('Member').findById(member._id));
+    assert.strictEqual(await DeletionBatch.countDocuments({}), 0);
+  });
+
+  test('linked super-admin guard -> 400 SUPER_ADMIN_DELETE_FORBIDDEN', async () => {
+    const { member } = await buildMemberWithLinkedUsers();
+    const superAdminUser = await env.createUser(ROLES.SUPER_ADMIN);
+    member.userId = superAdminUser._id;
+    await member.save();
+
+    const res = await env.softDelete('members', member._id, env.tokens.treasurer);
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.body.error.code, 'SUPER_ADMIN_DELETE_FORBIDDEN');
+    assert.ok(await env.mongoose.model('Member').findById(member._id));
+    assert.strictEqual(await DeletionBatch.countDocuments({}), 0);
+  });
+
+  test('older batch isolation: member soft delete does not re-tag an MSA root deleted in an earlier batch', async () => {
+    const member = await env.makeMember();
+    const account = await env.makeAccount(member);
+    const msa = await env.makeMemberAccount(member);
+    const { due } = await env.seedPaidEntry({ member, account, memberAccount: msa });
+
+    const batchA = await env.softDelete(
+      'member-savings-accounts',
+      msa._id,
+      env.tokens.treasurer,
+    );
+    assert.strictEqual(batchA.status, 200);
+
+    const batchB = await env.softDelete('members', member._id, env.tokens.treasurer);
+    assert.strictEqual(batchB.status, 200);
+
+    const msaAfter = await env.mongoose.model('MemberSavingsAccount').findById(msa._id, null, withDeleted());
+    assert.strictEqual(msaAfter.deletedAsRoot, true);
+    assert.strictEqual(String(msaAfter.deletionBatch), String(batchA.body.data.batchId));
+
+    const memberBatch = await DeletionBatch.findById(batchB.body.data.batchId);
+    assert.ok(memberBatch);
+    assert.ok(!memberBatch.affected.memberSavingsAccounts.includes(msa._id));
   });
 });

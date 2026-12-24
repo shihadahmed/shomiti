@@ -14,6 +14,7 @@ import Notification from '../models/Notification.js';
 import DeletionBatch from '../models/DeletionBatch.js';
 import { assertSoftDeleteActor } from '../utils/recordRoles.js';
 import { getRecordEntity } from '../utils/recordEntities.js';
+import { ROLES } from '../config/constants.js';
 import ApiError from '../utils/ApiError.js';
 import { writeAudit } from '../utils/audit.js';
 import {
@@ -23,6 +24,8 @@ import {
   uniqueIds,
   uniqueText,
   collectPaymentFiles,
+  collectMemberFiles,
+  collectDocumentFiles,
   collectEntryDocs,
   collectMemberSavingsAccountChain,
   collectDueLinkedEntries,
@@ -318,13 +321,32 @@ async function handleSavingsDue({ root, session }) {
 }
 
 /** Handler for a members root. */
-async function handleMember({ root, session }) {
+async function handleMember({ root, session, actor }) {
   const claim = emptyClaim();
-  const linkedUsers = await User.find({ memberId: root._id }).session(session);
+  const linkedUsers = await User.find({
+    $or: [{ _id: root.userId }, { memberId: root._id }],
+  }).session(session);
+  const linkedUserIds = uniqueIds(linkedUsers.map((u) => u._id));
+
+  // Guards before creating the batch.
+  if (linkedUsers.some((user) => String(user._id) === String(actor._id))) {
+    throw ApiError.badRequest(
+      'You cannot soft delete your own member record.',
+      'SELF_DELETION_FORBIDDEN',
+    );
+  }
+  if (linkedUsers.some((user) => user.role === ROLES.SUPER_ADMIN)) {
+    throw ApiError.badRequest(
+      'Cannot soft delete a member linked to a Super Admin user.',
+      'SUPER_ADMIN_DELETE_FORBIDDEN',
+    );
+  }
+
   const userEntries = linkedUsers.map((user) => ({
     user: user._id,
     wasActive: Boolean(user.isActive),
   }));
+
   const accounts = await SavingsAccount.find({ member: root._id }).session(session);
   const memberAccounts = await MemberSavingsAccount.find({ member: root._id }).session(session);
   const dues = await SavingsDue.find({ member: root._id }).session(session);
@@ -346,6 +368,39 @@ async function handleMember({ root, session }) {
     ...accounts.map((a) => a._id),
     ...memberAccounts.map((a) => a._id),
   ]);
+  const receiptNos = uniqueText([
+    ...payments.map((p) => p.receiptNo),
+    ...txns.map((t) => t.receiptNo),
+  ], true);
+
+  const approvalDocs = await ApprovalRequest.find({
+    entityType: 'savings_due',
+    entityId: { $in: dueIds },
+  }).session(session);
+  const approvalIds = idsOf(approvalDocs);
+  const notificationParams = {
+    paymentIds: idsOf(payments),
+    receiptNos,
+    dueIds,
+    userIds: linkedUserIds,
+    documentIds: idsOf(documents),
+    memberIds: [root._id],
+    memberCodes: [String(root._id), root.code],
+    accountIds,
+  };
+  const notificationDocs = await findLinkedNotifications(notificationParams, session);
+  const notificationIds = idsOf(notificationDocs);
+
+  // Deactivate linked active users (soft delete rolls back linked portal state).
+  for (const user of linkedUsers) {
+    if (Boolean(user.isActive)) {
+      await User.updateOne(
+        { _id: user._id, isActive: true },
+        { $set: { isActive: false }, $inc: { tokenVersion: 1 } },
+        { session },
+      );
+    }
+  }
 
   claim.collectionIds.members = [root._id];
   claim.collectionIds.savingsAccounts = idsOf(accounts).filter(
@@ -358,8 +413,11 @@ async function handleMember({ root, session }) {
   claim.collectionIds.savingsReminders = idsOf(reminders);
   claim.collectionIds.schemeEnrollments = idsOf(enrollments);
   claim.collectionIds.documents = idsOf(documents);
+  claim.collectionIds.approvalRequests = approvalIds;
+  claim.collectionIds.notifications = notificationIds;
   claim.userEntries = userEntries;
-  claim.recalcAccountIds = accountIds;
+  // All member accounts are claimed (deleted), so no surviving account is recalculated.
+  claim.recalcAccountIds = [];
   claim.files = files;
   return claim;
 }
@@ -393,21 +451,50 @@ async function handleSavingsAccount({ root, session }) {
     : [];
   const dueIds = idsOf(dues);
 
+  const { orphans, repoints } = await planDueReconciliation({
+    dueIds,
+    removedPaymentIds: paymentIds,
+    removedTxnIds: txnIds,
+    session,
+  });
+  const orphanDueIds = idsOf(orphans);
+  const cascadeDueIds = uniqueIds(dueIds);
+  const approvalDocs = await ApprovalRequest.find({
+    entityType: 'savings_due',
+    entityId: { $in: orphanDueIds },
+  }).session(session);
+  const approvalIds = idsOf(approvalDocs);
+  const notificationParams = {
+    paymentIds,
+    receiptNos: uniqueText(
+      [...payments.map((p) => p.receiptNo), ...txns.map((t) => t.receiptNo)],
+      true,
+    ),
+    dueIds: orphanDueIds,
+    accountIds: [root._id],
+  };
+  const notificationDocs = await findLinkedNotifications(notificationParams, session);
+  const notificationIds = idsOf(notificationDocs);
+  const recalcAccountIds = uniqueIds(txns.map((t) => t.account));
+
   const files = [];
   for (const payment of payments) collectPaymentFiles(payment, files);
 
   claim.collectionIds.savingsAccounts = [root._id];
   claim.collectionIds.savingsTransactions = txnIds;
   claim.collectionIds.payments = paymentIds;
-  claim.collectionIds.savingsDues = dueIds;
-  claim.recalcAccountIds = uniqueIds(
-    txns.map((t) => t.account).filter((a) => String(a) !== String(root._id)),
-  );
+  claim.collectionIds.savingsDues = orphanDueIds;
+  claim.collectionIds.approvalRequests = approvalIds;
+  claim.collectionIds.notifications = notificationIds;
+  claim.dueReconciliation = { orphanDueIds, repoints };
+  claim.notificationParams = notificationParams;
+  claim.approvalIds = approvalIds;
+  claim.recalcAccountIds = recalcAccountIds;
   claim.files = files;
   return claim;
 }
 
-/** Handler for a member-savings-accounts root. */
+/** Handler for a member-savings-accounts root: no due reconciliation. */
 async function handleMemberSavingsAccount({ root, session }) {
   const claim = emptyClaim();
   const memberFilter = root.member ? { member: root.member } : {};
@@ -426,6 +513,23 @@ async function handleMemberSavingsAccount({ root, session }) {
   const paymentIds = idsOf(payments);
   const txnIds = idsOf(txns);
 
+  const approvalDocs = await ApprovalRequest.find({
+    entityType: 'savings_due',
+    entityId: { $in: dueIds },
+  }).session(session);
+  const approvalIds = idsOf(approvalDocs);
+  const notificationParams = {
+    paymentIds,
+    receiptNos: uniqueText(
+      [...payments.map((p) => p.receiptNo), ...txns.map((t) => t.receiptNo)],
+      true,
+    ),
+    dueIds,
+    accountIds: [root._id],
+  };
+  const notificationDocs = await findLinkedNotifications(notificationParams, session);
+  const notificationIds = idsOf(notificationDocs);
+
   const files = [];
   for (const payment of payments) collectPaymentFiles(payment, files);
 
@@ -433,6 +537,8 @@ async function handleMemberSavingsAccount({ root, session }) {
   claim.collectionIds.savingsDues = dueIds;
   claim.collectionIds.payments = paymentIds;
   claim.collectionIds.savingsTransactions = txnIds;
+  claim.collectionIds.approvalRequests = approvalIds;
+  claim.collectionIds.notifications = notificationIds;
   claim.recalcAccountIds = uniqueIds(txns.map((t) => t.account));
   claim.files = files;
   return claim;
@@ -480,7 +586,7 @@ export async function softDeleteEntity(entity, id, actor, req) {
           'INVALID_DELETE_ENTITY',
         );
       }
-      const claim = await handler({ root, session });
+      const claim = await handler({ root, session, actor });
 
       const counts = countsFromClaim(claim);
       const reconciledDueIds = claim.dueReconciliation.repoints
