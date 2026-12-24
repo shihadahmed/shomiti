@@ -5,7 +5,7 @@ import SavingsSettings from '../models/SavingsSettings.js';
 import ApiError from '../utils/ApiError.js';
 import { periodOf, listMonthlyPeriods } from './monthly-savings.service.js';
 import { writeAudit } from '../utils/audit.js';
-import { SAVINGS_TYPES, MEMBER_SAVINGS_ACCOUNT_STATUS } from '../config/constants.js';
+import { SAVINGS_TYPES, MEMBER_SAVINGS_ACCOUNT_STATUS, ROLES } from '../config/constants.js';
 import { rootScopeFor, withDeleted } from '../utils/softDeleteScope.js';
 import { isSuperAdmin } from '../utils/recordRoles.js';
 import { findSortedWithDeletedRoots } from './deletion/managementList.service.js';
@@ -57,18 +57,34 @@ export async function ensureDefaultAccount(memberId, actor, req) {
     throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
   }
 
-  // Check if member already has any savings account
-  const existingAccount = await MemberSavingsAccount.findOne({ member: memberId });
+  // Active lookup first: if an active account exists, return it.
+  const existingAccount = await MemberSavingsAccount.findOne({
+    member: memberId,
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+  });
   if (existingAccount) {
-    // Return the first account (should be accountNumber=1)
-    return MemberSavingsAccount.findOne({ member: memberId }).sort({ accountNumber: 1 });
+    return MemberSavingsAccount.findOne({ member: memberId })
+      .sort({ accountNumber: 1 })
+      .lean();
   }
+
+  // No active account: compute next number from all rows (including deleted),
+  // then create the default approved account.
+  const maxAccount = await MemberSavingsAccount.findOne(
+    { member: memberId },
+    null,
+    { ...withDeleted() },
+  )
+    .sort({ accountNumber: -1 })
+    .select('accountNumber')
+    .lean();
+  const nextNumber = (maxAccount?.accountNumber || 0) + 1;
 
   const startPeriod = await getDefaultStartPeriod(member);
 
   const account = await MemberSavingsAccount.create({
     member: memberId,
-    accountNumber: 1,
+    accountNumber: nextNumber,
     startPeriod,
     status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
     note: 'Default savings account created automatically',
@@ -160,7 +176,8 @@ export async function applyForAdditionalAccount(memberId, { startPeriod, note },
     throw ApiError.badRequest('Start period cannot be in the future.', 'FUTURE_PERIOD_NOT_ALLOWED');
   }
 
-  // Check if member already has a pending application
+  // Check if member already has a pending application (active scope only;
+  // deleted pending apps do not block a new application).
   const pendingApp = await MemberSavingsAccount.findOne({
     member: memberId,
     status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING,
@@ -169,9 +186,16 @@ export async function applyForAdditionalAccount(memberId, { startPeriod, note },
     throw ApiError.conflict('You already have a pending application. Please wait for it to be reviewed.', 'PENDING_APPLICATION_EXISTS');
   }
 
-  // Determine the next account number
-  const lastAccount = await MemberSavingsAccount.findOne({ member: memberId }).sort({ accountNumber: -1 });
-  const accountNumber = lastAccount ? lastAccount.accountNumber + 1 : 1;
+  // Determine the next account number from all rows including deleted.
+  const maxAccount = await MemberSavingsAccount.findOne(
+    { member: memberId },
+    null,
+    { ...withDeleted() },
+  )
+    .sort({ accountNumber: -1 })
+    .select('accountNumber')
+    .lean();
+  const accountNumber = (maxAccount?.accountNumber || 0) + 1;
 
   const account = await MemberSavingsAccount.create({
     member: memberId,

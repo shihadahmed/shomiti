@@ -12,6 +12,7 @@ import * as emailService from './email.service.js';
 import * as notificationService from './notification.service.js';
 import { NOTIFICATION_TYPE } from '../config/constants.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
+import { withDeleted } from '../utils/softDeleteScope.js';
 
 const MEMBER_KYC_FIELDS = [
   'fullName',
@@ -510,6 +511,19 @@ export async function listPendingKyc(query = {}) {
   const { page = 1, limit = 20, status, search } = query;
   const skip = (page - 1) * limit;
 
+  // Exclude users linked to soft-deleted members.
+  const deletedMembers = await Member.find(
+    { deletedAt: { $ne: null } },
+    null,
+    { ...withDeleted() },
+  )
+    .select('_id userId')
+    .lean();
+  const deletedMemberIds = deletedMembers.map((m) => m._id);
+  const deletedUserIds = deletedMembers
+    .map((m) => m.userId)
+    .filter(Boolean);
+
   const conditions = [
     {
       $or: [
@@ -518,6 +532,14 @@ export async function listPendingKyc(query = {}) {
       ],
     },
   ];
+  if (deletedMemberIds.length || deletedUserIds.length) {
+    conditions.push({
+      $nor: [
+        ...(deletedMemberIds.length ? [{ memberId: { $in: deletedMemberIds } }] : []),
+        ...(deletedUserIds.length ? [{ _id: { $in: deletedUserIds } }] : []),
+      ],
+    });
+  }
   if (status) conditions.push({ status });
   if (search) {
     conditions.push({
@@ -579,6 +601,25 @@ export async function decideKyc(userId, { decision, reason }, actor, req) {
     result = await session.withTransaction(async () => {
       const user = await User.findById(userId).session(session);
       if (!user) throw ApiError.notFound('User not found.', 'USER_NOT_FOUND');
+
+      // Reject KYC decisions for users linked to a soft-deleted member.
+      const deletedMember = await Member.findOne(
+        {
+          deletedAt: { $ne: null },
+          $or: [
+            { userId: user._id },
+            ...(user.memberId ? [{ _id: user.memberId }] : []),
+          ],
+        },
+        null,
+        { ...withDeleted(), session },
+      );
+      if (deletedMember) {
+        throw ApiError.conflict(
+          'This member record is deleted. Restore it before deciding KYC.',
+          'KYC_MEMBER_DELETED',
+        );
+      }
 
       const isUpdate = user.status === USER_STATUS.ACTIVE && user.hasPendingKycUpdate;
 

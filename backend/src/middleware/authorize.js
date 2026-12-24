@@ -30,6 +30,25 @@ export function requirePermission(...permissions) {
   };
 }
 
+/**
+ * Allows access if the user's role is in the flat roles list OR if the user
+ * has any of the listed permissions. Unauthenticated -> 401; otherwise 403
+ * ROLE_NOT_ALLOWED.
+ */
+export function requireRolesOrPermission(roles = [], permissions = []) {
+  const allowedRoles = roles.flat();
+  const allowedPermissions = permissions.flat();
+  return (req, _res, next) => {
+    if (!req.user) return next(ApiError.unauthorized());
+    if (allowedRoles.includes(req.user.role)) return next();
+    const userPerms = req.user.permissions || [];
+    if (allowedPermissions.some((p) => userPerms.includes(p))) return next();
+    return next(
+      ApiError.forbidden('Your role does not permit this action.', 'ROLE_NOT_ALLOWED'),
+    );
+  };
+}
+
 /** Blocks member-portal accounts from staff endpoints. */
 export function requireStaff(req, _res, next) {
   if (!req.user) return next(ApiError.unauthorized());
@@ -48,4 +67,4 @@ export const requireExpenseApprover = requireRoles(ROLES.SUPER_ADMIN, ROLES.TREA
 /** General approval roles (savings, expenses, etc.) */
 export const requireApprover = requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER, ROLES.GENERAL_SECRETARY, ROLES.PRESIDENT);
 
-export default { requireRoles, requireStaff, requireFinance, requireExpenseApprover, requireApprover, requirePermission };
+export default { requireRoles, requireStaff, requireRolesOrPermission, requireFinance, requireExpenseApprover, requireApprover, requirePermission };
