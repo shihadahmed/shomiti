@@ -9,9 +9,11 @@ Next.js 14 App Router client for the Shopnonir Somobai Somitee cooperative manag
 - Tailwind CSS
 - Zustand (auth store)
 - Axios (API client)
+- js-cookie (cookie helpers)
 - lucide-react icons
 - react-toastify notifications
 - date-fns formatting
+- qrcode.react (QR code rendering)
 
 ## Project structure
 
@@ -32,25 +34,40 @@ frontend/
 │   ├── roles/
 │   ├── settings/
 │   ├── payments/              # member portal: pay now, offline payment
+│   ├── receipts/              # payment receipts
 │   ├── profile/
 │   ├── statement/
 │   ├── certificate/
-│   ├── notifications/
+│   ├── notifications/         # in-app notifications
+│   ├── complete-profile/      # onboarding profile completion
+│   ├── forgot-password/       # password reset request
 │   ├── login/
 │   └── reset-password/
+│   ├── error.jsx              # global error boundary
+│   ├── layout.jsx             # root layout, session guard
+│   ├── not-found.jsx          # 404 page
+│   └── page.jsx               # landing page
 ├── components/
 │   ├── layout/
 │   │   ├── AppShell.jsx       # session guard, header, footer, toaster
 │   │   ├── SidebarV2.jsx      # role-aware sidebar
 │   │   ├── GlobalSearch.jsx   # page + record search
 │   │   └── SearchParamSync.jsx
-│   └── ui/
-│       ├── common.jsx         # Icon, Button, Table, Modal, Badge, ...
-│       ├── form.jsx           # form sections and actions
-│       └── RoleModal.jsx
+│   ├── ui/
+│   │   ├── common.jsx         # Icon, Button, Table, Modal, Badge, ...
+│   │   ├── form.jsx           # form sections and actions
+│   │   └── RoleModal.jsx
+│   ├── dashboard/
+│   ├── documents/
+│   ├── kyc/                   # KYC profile submission and review
+│   ├── members/
+│   ├── payments/
+│   └── savings/
 ├── lib/
 │   ├── api.js                 # Axios client + interceptors
+│   ├── attachment.js          # file upload/download helpers
 │   ├── auth.js                # Zustand auth store and helpers
+│   ├── download.js            # client-side download utilities
 │   ├── i18n.js                # Bangla/English dictionaries
 │   ├── navigation.js          # role-filtered sidebar configuration
 │   ├── useApi.js              # data fetching hook
@@ -58,7 +75,9 @@ frontend/
 ├── styles/
 ├── public/
 ├── next.config.js             # /api rewrite proxy
-└── tailwind.config.js
+├── tailwind.config.js
+├── postcss.config.js
+└── jsconfig.js
 ```
 
 ## Setup
@@ -89,7 +108,7 @@ The app runs on http://localhost:3000. API calls to `/api/*` are proxied to the 
 | `npm run dev` | Start Next.js dev server on port 3000 |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
-| `npm run lint` | Run Next.js ESLint (prompts initial setup if no config exists) |
+| `npm run lint` | Run Next.js ESLint |
 
 ## Authentication and session
 
@@ -109,6 +128,8 @@ The app runs on http://localhost:3000. API calls to `/api/*` are proxied to the 
 - normalized `ApiError` objects with `status`, `code`, `message`, `details`
 
 `lib/useApi.js` wraps GET requests with loading/error state, pagination query params, and a `reload()` helper.
+
+`lib/attachment.js` and `lib/download.js` handle file uploads and client-side downloads (receipts, statements, certificates).
 
 ## Sidebar navigation
 
@@ -174,8 +195,11 @@ There is no standalone user-management screen. Every member owns exactly one por
 | `/roles` | Role definitions and permissions (Super Admin) |
 | `/settings` | General settings and audit |
 | `/payments`, `/payments/offline` | Member payments |
+| `/receipts` | Payment receipts |
 | `/profile`, `/statement`, `/certificate`, `/notifications` | Member portal |
-| `/login`, `/reset-password` | Authentication |
+| `/complete-profile` | Onboarding profile completion |
+| `/forgot-password`, `/reset-password` | Authentication |
+| `/login` | Authentication |
 
 ## Production build
 

@@ -1,6 +1,6 @@
 # SHOMITI Backend
 
-REST API for the Shopnonir Somobai Somitee cooperative management system. Built with Express 5 and MongoDB, it exposes authentication, member, savings, scheme, payment, expense, approval, ledger, document, report, audit, and role management endpoints.
+REST API for the Shopnonir Somobai Somitee cooperative management system. Built with Express 5 and MongoDB, it exposes authentication, member, savings, scheme, payment, expense, approval, ledger, document, report, audit, notification, and role management endpoints.
 
 ## Tech stack
 
@@ -12,7 +12,9 @@ REST API for the Shopnonir Somobai Somitee cooperative management system. Built 
 - express-validator request validation
 - helmet, cors, express-rate-limit, morgan
 - Cloudinary file uploads (multer memory storage)
-- nodemailer (invite emails; JSON transport in local development)
+- nodemailer (invite emails; SMTP transport)
+- pdfkit (PDF reports/receipts)
+- qrcode (QR codes for receipts/certificates)
 - Tests: node:test, supertest, mongodb-memory-server
 
 ## Project structure
@@ -25,7 +27,8 @@ backend/
 │   ├── config/
 │   │   ├── env.js             # environment configuration + defaults
 │   │   ├── db.js              # MongoDB connection helpers
-│   │   └── constants.js       # roles, permissions, statuses, business rules
+│   │   ├── constants.js       # roles, permissions, statuses, business rules
+│   │   └── cloudinary.js      # Cloudinary SDK configuration
 │   ├── controllers/           # thin request handlers
 │   ├── middleware/
 │   │   ├── auth.js            # JWT extraction + authenticate/optionalAuthenticate
@@ -35,13 +38,16 @@ backend/
 │   │   ├── upload.js          # multer configuration
 │   │   ├── validate.js        # express-validator result handler
 │   │   └── error.js           # notFound + errorHandler
+│   ├── middlewares/
+│   │   └── audit.middleware.js # request/response audit logging
 │   ├── models/                # Mongoose schemas (User, Role, Member, savings,
 │   │                          # payments, expenses, approvals, ledger, documents,
-│   │                          # audit logs, counters)
+│   │                          # audit logs, notifications, counters, reminders)
 │   ├── routes/                # route definitions, mounted under /api
 │   ├── services/              # business logic per domain
+│   ├── scripts/               # one-off migration / backfill scripts
 │   ├── utils/                 # ApiError, asyncHandler, jwt, password, money,
-│   │                          # pagination, sequence, audit
+│   │                          # pagination, sequence, audit, attachment, download
 │   ├── validators/            # express-validator rule sets
 │   └── seed/                  # standalone seed script
 ├── public/ops/                # operations console served at the backend root
@@ -78,20 +84,26 @@ Full configuration reference:
 | `FRONTEND_URL` | `http://localhost:3000` | Used in invite/reset links |
 | `MAX_UPLOAD_BYTES` | `5242880` | Maximum upload size (5 MB) |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | — | Cloudinary credentials (all file uploads) |
-| `CLOUDINARY_URL` | — | Alternative single-line Cloudinary config from the dashboard |
 | `APPROVAL_THRESHOLD_TAKA` | `10000` | Amount above which approvals are required |
 | `BCRYPT_ROUNDS` | `12` | Password hash cost |
-| `SERVE_FRONTEND` | `true` | Serve static files from the sibling `frontend/` directory (legacy static build; the Next.js app runs separately) |
+| `SERVE_FRONTEND` | `true` | Serve static files from the sibling `frontend/` directory |
 | `MAIL_ENABLED` | `true` | Enable outgoing email |
-| `MAIL_TRANSPORT` | `json` (local) / `smtp` | Nodemailer transport |
+| `MAIL_TRANSPORT` | `smtp` | Nodemailer transport (`smtp`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | — | SMTP credentials |
 | `SMTP_FROM` | `SHOMITI <no-reply@shomiti.local>` | Sender address |
 | `INVITE_TOKEN_TTL_HOURS` | `24` | Password setup link lifetime |
+| `CRON_SECRET` | — | Secret for the protected cron endpoint (required for scheduled runs) |
 | `SEED_ADMIN_NAME` | `System Administrator` | Seeded super admin name |
 | `SEED_ADMIN_EMAIL` | `admin@shomiti.local` | Seeded super admin email |
 | `SEED_ADMIN_PHONE` | `01700000000` | Seeded super admin phone |
 | `SEED_ADMIN_NID` | — | Seeded super admin NID (required) |
 | `SEED_ADMIN_PASSWORD` | `Admin@12345` | Seeded super admin password |
+| `SMS_ENABLED` | `false` | Enable SMS reminders |
+| `SMS_API_URL`, `SMS_API_KEY`, `SMS_SENDER_ID` | — | SMS provider credentials |
+| `SMS_AUTH_HEADER`, `SMS_AUTH_PREFIX` | `Authorization`, `Bearer ` | SMS auth header config |
+| `SAVINGS_REMINDERS_ENABLED` | `true` | Enable savings due reminders |
+| `SAVINGS_REMINDER_LAZY_ENABLED` | `true` | Lazy reminder generation on page load |
+| `SAVINGS_REMINDER_COOLDOWN_MS` | `300000` | Cooldown between reminder runs (ms) |
 
 ## Scripts
 
@@ -102,6 +114,12 @@ Full configuration reference:
 | `npm run seed` | Seed users, savings schemes and chart of accounts |
 | `npm run migrate:create-members` | Backfill a Member profile for staff users without one |
 | `npm run migrate:create-users` | Backfill a login account for members without one |
+| `npm run migrate:member-codes` | Generate member codes for existing members |
+| `npm run migrate:txn` | Migrate legacy transaction records |
+| `npm run migrate:ids` | Migrate short numeric IDs |
+| `npm run migrate:fix-roles` | Fix role permissions |
+| `npm run migrate:default-savings-accounts` | Create default savings accounts |
+| `npm run migrate:all-ids` | Run all ID migrations |
 | `npm test` | Run integration tests (`node --test`) |
 
 ## Startup and seeding
@@ -126,6 +144,7 @@ Base URL: `http://localhost:4000/api`
 | `/auth` | Login, logout, session, password change/setup, KYC review |
 | `/members` | Member registry, profiles and portal access |
 | `/savings` | Savings accounts, transactions, dues, payment slips |
+| `/member-savings-account` | Member savings account management |
 | `/schemes` | Savings schemes and enrollments |
 | `/approvals` | Pending approval requests and slip verification |
 | `/expenses` | Expense requests, categories, multi-tier approval |
@@ -134,6 +153,10 @@ Base URL: `http://localhost:4000/api`
 | `/dashboard` | Aggregated dashboard metrics |
 | `/audit` | Security audit trail |
 | `/roles` | Role and permission management |
+| `/notifications` | In-app notifications (bell icon) |
+| `/upload` | File upload endpoints |
+| `/cron` | Scheduled savings-cycle runner (protected by `CRON_SECRET`) |
+| `/admin/permanent` | Hard-delete operations (Super Admin) |
 
 Operational endpoints:
 
@@ -170,6 +193,10 @@ X-Requested-With: XMLHttpRequest
 
 Every mutating request must include the `X-Requested-With: XMLHttpRequest` header, otherwise the API responds with `CSRF_HEADER_REQUIRED`.
 
+### KYC (Know Your Customer)
+
+Member profiles go through a KYC lifecycle: `invited` → `pending_kyc` → `under_review` → `active` (or `rejected`). The `/auth/kyc` endpoints handle profile submission and review. KYC-blocked statuses prevent app access until cleared by an admin.
+
 ### Response shape
 
 Success:
@@ -205,7 +232,7 @@ Registration always provisions a login, even without an email. Email-less member
 
 System roles: `super_admin`, `president`, `general_secretary`, `treasurer`, `member`.
 
-Permissions are granular (`members.view`, `members.edit`, `savings.configure`, `expenses.approve_tier1`, `ledger.adjust`, `roles.assign`, `reports.audit_logs`, ...) and are stored on the `Role` collection. Middleware `authenticate` validates the JWT, `requireRoles` checks role membership, and `requirePermission` checks granular permissions.
+Permissions are granular (`members.view`, `savings.configure`, `expenses.approve_tier1`, `ledger.adjust`, `roles.assign`, `reports.audit_logs`, ...) and are stored on the `Role` collection. Middleware `authenticate` validates the JWT, `requireRoles` checks role membership, and `requirePermission` checks granular permissions.
 
 Super Admin protections:
 
@@ -214,6 +241,21 @@ Super Admin protections:
 - The `super_admin` role is excluded from role listings.
 - The `super_admin` role cannot be assigned or removed through member endpoints, and self role/status changes are blocked.
 - The last active Super Admin cannot be disabled.
+
+### Cron (savings cycle)
+
+Monthly dues (৳10,000, due by the 20th) and half-yearly dues are created **lazily**: opening a dashboard or dues page generates any missing current-period dues and refreshes overdue records with the configured late fee. For a guaranteed daily pass, add an external scheduler that calls the secret-protected endpoint:
+
+```bash
+# cPanel Cron Jobs — daily at 00:10 Asia/Dhaka
+curl -X POST "https://your-domain.com/api/cron/run-savings-cycle" \
+  -H "x-cron-secret: $CRON_SECRET"
+```
+
+- `CRON_SECRET` must be set in `backend/.env` (see `backend/.env.example`).
+- `GET` is also accepted, e.g. `curl "https://your-domain.com/api/cron/run-savings-cycle?secret=..."`.
+- The JSON response reports `generatedCount`, `overdueUpdatedCount` and the active `period`.
+- The endpoint is idempotent: the unique `(member, savingsType, period)` index means re-runs never duplicate dues.
 
 ## Testing
 
@@ -229,3 +271,4 @@ Tests use `node:test` with `supertest` and `mongodb-memory-server`, so no extern
 - **CORS errors** — add the frontend origin to `CLIENT_ORIGIN` (comma-separated).
 - **`CSRF_HEADER_REQUIRED`** — include `X-Requested-With: XMLHttpRequest` in the request.
 - **Database connection failures** — verify `MONGODB_URI` and, for Atlas, the IP allowlist.
+- **Missing `SEED_ADMIN_NID`** — the seeded super admin requires a NID; set `SEED_ADMIN_NID` in `.env` before first run.
