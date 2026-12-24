@@ -8,7 +8,7 @@ import { useLang } from '@/lib/useLang';
 import { useApi } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import MemberDashboard from '@/components/dashboard/MemberDashboard';
-import { Icon, Button, StatCard, PageHeader, EmptyState, Avatar, formatMoney, formatDate } from '@/components/ui/common';
+import { Icon, Button, StatCard, PageHeader, EmptyState, Avatar, formatMoney, formatDate, amountWithTitle } from '@/components/ui/common';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -66,13 +66,13 @@ export default function DashboardPage() {
 
   const statCards = metrics ? [
     { label: tr('dashboard.totalMembers'), value: (metrics.totalMembers || 0).toLocaleString(), icon: 'users', tone: 'brand', href: '/members' },
-    { label: tr('dashboard.totalSavings'), value: formatMoney(metrics.totalSavingsBalance || 0), icon: 'wallet', tone: 'gold', href: '/savings' },
-    { label: tr('dashboard.todayCollection'), value: formatMoney(metrics.todayCollection || 0), icon: 'trendingUp', tone: 'sky', href: '/savings/transactions' },
-    { label: tr('dashboard.monthCollection'), value: formatMoney(metrics.monthCollection || 0), icon: 'calendar', tone: 'sky', href: '/savings/transactions' },
-    { label: tr('dashboard.totalDue'), value: formatMoney(metrics.totalDue || 0), icon: 'target', tone: 'rose', href: '/savings/dues' },
-    { label: tr('dashboard.totalOverdue'), value: formatMoney(metrics.totalOverdue || 0), icon: 'alert', tone: 'rose', href: '/savings/dues' },
-    { label: tr('dashboard.totalExpenses'), value: formatMoney(metrics.totalExpenses || 0), icon: 'calendar', tone: 'rose', href: '/expenses' },
-    { label: tr('dashboard.availableFund'), value: formatMoney(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/savings/transactions' },
+    { label: tr('dashboard.totalSavings'), ...amountWithTitle(metrics.totalSavingsBalance || 0), icon: 'wallet', tone: 'gold', href: '/savings' },
+    { label: tr('dashboard.todayCollection'), ...amountWithTitle(metrics.todayCollection || 0), icon: 'trendingUp', tone: 'sky', href: '/savings/transactions' },
+    { label: tr('dashboard.monthCollection'), ...amountWithTitle(metrics.monthCollection || 0), icon: 'calendar', tone: 'sky', href: '/savings/transactions' },
+    { label: tr('dashboard.totalDue'), ...amountWithTitle(metrics.totalDue || 0), icon: 'target', tone: 'rose', href: '/savings/dues' },
+    { label: tr('dashboard.totalOverdue'), ...amountWithTitle(metrics.totalOverdue || 0), icon: 'alert', tone: 'rose', href: '/savings/dues' },
+    { label: tr('dashboard.totalExpenses'), ...amountWithTitle(metrics.totalExpenses || 0), icon: 'calendar', tone: 'rose', href: '/expenses' },
+    { label: tr('dashboard.availableFund'), ...amountWithTitle(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/savings/transactions' },
   ] : [];
 
   const pendingItems = metrics ? [

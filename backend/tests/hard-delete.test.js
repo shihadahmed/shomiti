@@ -1,10 +1,14 @@
 import './helpers/test-env.js';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import app from '../src/app.js';
+import cloudinary from '../src/config/cloudinary.js';
+import { PRIVATE_UPLOAD_ROOT, PUBLIC_UPLOAD_ROOT } from '../src/middleware/upload.js';
 import User from '../src/models/User.js';
 import Role from '../src/models/Role.js';
 import Member from '../src/models/Member.js';
@@ -35,6 +39,32 @@ let memberToken;
 let customRoleAdminToken;
 let customRoleAdminRole;
 let seq = 0;
+let cloudinaryDestroyed = [];
+const originalCloudinaryDestroy = cloudinary.uploader.destroy;
+const tempFiles = [];
+
+async function makeLocalTempFile(kind = 'private') {
+  const isPrivate = kind === 'private';
+  const root = isPrivate ? PRIVATE_UPLOAD_ROOT : PUBLIC_UPLOAD_ROOT;
+  await fs.mkdir(root, { recursive: true });
+  const fileName = `hard-delete-test-${Date.now()}-${++seq}.bin`;
+  const absolutePath = path.join(root, fileName);
+  await fs.writeFile(absolutePath, 'hard-delete-test-content');
+  tempFiles.push(absolutePath);
+  return {
+    absolutePath,
+    url: isPrivate ? `/private-uploads/${fileName}` : `/api/uploads/${fileName}`,
+  };
+}
+
+async function pathExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const auth = (req, token) => req
   .set('Authorization', `Bearer ${token}`)
@@ -328,6 +358,10 @@ async function seedNotification(userId, extra = {}) {
 }
 
 before(async () => {
+  cloudinary.uploader.destroy = async (publicId, options = {}) => {
+    cloudinaryDestroyed.push({ publicId, resourceType: options.resource_type });
+    return { result: 'ok' };
+  };
   mongoServer = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });
@@ -351,6 +385,10 @@ before(async () => {
 });
 
 after(async () => {
+  cloudinary.uploader.destroy = originalCloudinaryDestroy;
+  for (const file of tempFiles) {
+    await fs.unlink(file).catch(() => {});
+  }
   await mongoose.disconnect();
   await mongoServer.stop();
 });
@@ -365,19 +403,26 @@ describe('permanent delete authorization', () => {
 
   test('forbids all non-super-admin roles with 403', async () => {
     const tokens = [treasurerToken, generalSecretaryToken, presidentToken, memberToken];
+    const entities = [
+      'members',
+      'savings-accounts',
+      'member-savings-accounts',
+      'payments',
+      'savings-transactions',
+      'savings-dues',
+    ];
     for (const token of tokens) {
-      const res = await permanentDelete('payments', new mongoose.Types.ObjectId(), token);
-      assert.strictEqual(res.status, 403);
-      assert.strictEqual(res.body.error.code, 'ROLE_NOT_ALLOWED');
+      for (const entity of entities) {
+        const res = await permanentDelete(entity, new mongoose.Types.ObjectId(), token);
+        assert.strictEqual(res.status, 403, `${entity}: ${JSON.stringify(res.body)}`);
+        assert.strictEqual(res.body.error.code, 'ROLE_NOT_ALLOWED');
+      }
     }
   });
 
-  test('rejects unknown entities and removed non-entry handlers', async () => {
+  test('rejects unknown entities and unsupported handlers', async () => {
     const entities = [
       'widgets',
-      'members',
-      'member-savings-accounts',
-      'savings-accounts',
       'expenses',
       'documents',
       'schemes',
@@ -393,44 +438,29 @@ describe('permanent delete authorization', () => {
     }
   });
 
-  test('rejects invalid ids and missing entry-level records', async () => {
+  test('rejects invalid ids and missing records for every supported entity', async () => {
     let res = await permanentDelete('payments', 'not-an-id', adminToken);
     assert.strictEqual(res.status, 400);
     assert.strictEqual(res.body.error.code, 'INVALID_IDENTIFIER');
 
     const missing = new mongoose.Types.ObjectId();
-    res = await permanentDelete('payments', missing, adminToken);
-    assert.strictEqual(res.status, 404);
-    assert.strictEqual(res.body.error.code, 'PAYMENT_NOT_FOUND');
-
-    res = await permanentDelete('savings-transactions', missing, adminToken);
-    assert.strictEqual(res.status, 404);
-    assert.strictEqual(res.body.error.code, 'SAVINGS_TRANSACTION_NOT_FOUND');
-
-    res = await permanentDelete('savings-dues', missing, adminToken);
-    assert.strictEqual(res.status, 404);
-    assert.strictEqual(res.body.error.code, 'SAVINGS_DUE_NOT_FOUND');
+    const expected = [
+      ['members', 'MEMBER_NOT_FOUND'],
+      ['savings-accounts', 'SAVINGS_ACCOUNT_NOT_FOUND'],
+      ['member-savings-accounts', 'MEMBER_SAVINGS_ACCOUNT_NOT_FOUND'],
+      ['payments', 'PAYMENT_NOT_FOUND'],
+      ['savings-transactions', 'SAVINGS_TRANSACTION_NOT_FOUND'],
+      ['savings-dues', 'SAVINGS_DUE_NOT_FOUND'],
+    ];
+    for (const [entity, code] of expected) {
+      res = await permanentDelete(entity, missing, adminToken);
+      assert.strictEqual(res.status, 404, `${entity}: ${JSON.stringify(res.body)}`);
+      assert.strictEqual(res.body.error.code, code);
+    }
   });
 });
 
-describe('permanent delete refuses parent and non-entry records', () => {
-  test('refuses member hard delete and preserves Member, User and linked entries', async () => {
-    const { member, linkedUser } = await makeLinkedMember();
-    const account = await makeAccount(member);
-    const entry = await seedPaidEntry({ member, account });
-
-    const res = await permanentDelete('members', member._id, adminToken);
-    assert.strictEqual(res.status, 400, JSON.stringify(res.body));
-    assert.strictEqual(res.body.error.code, 'INVALID_DELETE_ENTITY');
-
-    assert.ok(await Member.findById(member._id));
-    assert.ok(await User.findById(linkedUser._id));
-    assert.ok(await SavingsAccount.findById(account._id));
-    assert.ok(await SavingsDue.findById(entry.due._id));
-    assert.ok(await Payment.findById(entry.payment._id));
-    assert.ok(await SavingsTransaction.findById(entry.txn._id));
-  });
-
+describe('permanent delete account-level and unsupported records', () => {
   test('keeps soft deactivation available for members', async () => {
     const { member, linkedUser } = await makeLinkedMember();
 
@@ -453,7 +483,7 @@ describe('permanent delete refuses parent and non-entry records', () => {
     assert.ok(audit);
   });
 
-  test('rejects removed non-entry handlers without deleting their records', async () => {
+  test('rejects unsupported handlers without deleting their records', async () => {
     const member = await makeMember();
     const account = await makeAccount(member);
     const entry = await seedPaidEntry({ member, account });
@@ -472,8 +502,6 @@ describe('permanent delete refuses parent and non-entry records', () => {
     const reminder = await seedReminder(member);
 
     const attempts = [
-      ['member-savings-accounts', memberAccount._id],
-      ['savings-accounts', account._id],
       ['expenses', expense._id],
       ['documents', document._id],
       ['schemes', scheme._id],
@@ -663,6 +691,9 @@ describe('permanent delete payment', () => {
     const account = await makeAccount(member);
     const entry = await seedPaidEntry({ member, account });
     const approval = await seedApproval('savings_due', entry.due._id);
+    const slipFile = await makeLocalTempFile('private');
+    entry.payment.slipUrl = slipFile.url;
+    await entry.payment.save();
     const paymentNotice = await seedNotification(admin._id, {
       metadata: { paymentId: String(entry.payment._id) },
     });
@@ -690,6 +721,7 @@ describe('permanent delete payment', () => {
     assert.strictEqual(await Notification.findById(receiptNotice._id), null);
     assert.strictEqual(await Notification.findById(dueNotice._id), null);
     assert.ok(await Notification.findById(unrelatedNotice._id));
+    assert.strictEqual(await pathExists(slipFile.absolutePath), false);
 
     const refreshedAccount = await SavingsAccount.findById(account._id);
     assert.strictEqual(refreshedAccount.balancePaisa, 0);
@@ -807,6 +839,41 @@ describe('permanent delete payment', () => {
     const refreshedAccount = await SavingsAccount.findById(account._id);
     assert.strictEqual(refreshedAccount.balancePaisa, 0);
   });
+
+  test('never follows linked ids into another member', async () => {
+    const memberA = await makeMember();
+    const accountA = await makeAccount(memberA);
+    const entryA = await seedPaidEntry({ member: memberA, account: accountA });
+
+    const memberB = await makeMember();
+    const accountB = await makeAccount(memberB);
+    const entryB = await seedPaidEntry({ member: memberB, account: accountB });
+
+    await Payment.updateOne(
+      { _id: entryA.payment._id },
+      { $set: { transaction: entryB.txn._id } },
+    );
+    await SavingsTransaction.updateOne(
+      { _id: entryB.txn._id },
+      { $set: { payment: entryA.payment._id } },
+    );
+
+    const res = await permanentDelete('payments', entryA.payment._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+
+    assert.strictEqual(await Payment.findById(entryA.payment._id), null);
+    assert.strictEqual(await SavingsTransaction.findById(entryA.txn._id), null);
+    assert.strictEqual(await SavingsDue.findById(entryA.due._id), null);
+
+    assert.ok(await Payment.findById(entryB.payment._id));
+    assert.ok(await SavingsTransaction.findById(entryB.txn._id));
+    assert.ok(await SavingsDue.findById(entryB.due._id));
+    const refreshedAccountB = await SavingsAccount.findById(accountB._id);
+    assert.strictEqual(refreshedAccountB.balancePaisa, 100000);
+  });
 });
 
 describe('permanent delete savings due', () => {
@@ -838,8 +905,8 @@ describe('permanent delete savings due', () => {
     assert.ok(audit);
   });
 
-  test('refuses to delete a due that still has payment or transaction entries', async () => {
-    const member = await makeMember();
+  test('deletes a due with its single entry-only linked receipt, approvals, notifications and files', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
     const account = await makeAccount(member);
     const entry = await seedPaidEntry({ member, account });
     const approval = await seedApproval('savings_due', entry.due._id);
@@ -849,24 +916,524 @@ describe('permanent delete savings due', () => {
     const paymentNotice = await seedNotification(admin._id, {
       metadata: { paymentId: String(entry.payment._id) },
     });
+    const receiptNotice = await seedNotification(admin._id, {
+      metadata: { receiptNo: entry.payment.receiptNo.toLowerCase() },
+    });
+    const unrelatedNotice = await seedNotification(admin._id);
+    const slipFile = await makeLocalTempFile('private');
+    entry.payment.slipUrl = slipFile.url;
+    await entry.payment.save();
 
     const res = await permanentDelete('savings-dues', entry.due._id, adminToken);
-    assert.strictEqual(res.status, 409, JSON.stringify(res.body));
-    assert.strictEqual(res.body.error.code, 'SAVINGS_DUE_HAS_ENTRIES');
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 3);
 
-    assert.ok(await SavingsDue.findById(entry.due._id));
-    assert.ok(await Payment.findById(entry.payment._id));
-    assert.ok(await SavingsTransaction.findById(entry.txn._id));
-    assert.ok(await ApprovalRequest.findById(approval._id));
-    assert.ok(await Notification.findById(dueNotice._id));
-    assert.ok(await Notification.findById(paymentNotice._id));
+    assert.strictEqual(await SavingsDue.findById(entry.due._id), null);
+    assert.strictEqual(await Payment.findById(entry.payment._id), null);
+    assert.strictEqual(await SavingsTransaction.findById(entry.txn._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    assert.strictEqual(await Notification.findById(dueNotice._id), null);
+    assert.strictEqual(await Notification.findById(paymentNotice._id), null);
+    assert.strictEqual(await Notification.findById(receiptNotice._id), null);
+    assert.ok(await Notification.findById(unrelatedNotice._id));
+    assert.strictEqual(await pathExists(slipFile.absolutePath), false);
+
     const refreshedAccount = await SavingsAccount.findById(account._id);
-    assert.strictEqual(refreshedAccount.balancePaisa, 100000);
+    assert.strictEqual(refreshedAccount.balancePaisa, 0);
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(linkedUser._id));
+
     const audit = await AuditLog.findOne({
       action: 'savings_due.hard_deleted',
+      entityType: 'SavingsDue',
       entityId: entry.due._id,
     });
-    assert.strictEqual(audit, null);
+    assert.ok(audit);
+  });
+
+  test('deletes only the due when it has multiple linked receipts', async () => {
+    const member = await makeMember();
+    const account = await makeAccount(member);
+    const { due, p1, t1, p2, t2 } = await seedSharedDue({ member, account });
+    const approval = await seedApproval('savings_due', due._id);
+    const dueNotice = await seedNotification(admin._id, {
+      metadata: { dueId: String(due._id) },
+    });
+    const paymentNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(p1._id) },
+    });
+    const receiptNotice = await seedNotification(admin._id, {
+      metadata: { receiptNo: p1.receiptNo.toLowerCase() },
+    });
+    const siblingNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(p2._id) },
+    });
+
+    const res = await permanentDelete('savings-dues', due._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 0);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 0);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 1);
+
+    assert.strictEqual(await SavingsDue.findById(due._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    assert.strictEqual(await Notification.findById(dueNotice._id), null);
+    assert.ok(await Payment.findById(p1._id));
+    assert.ok(await SavingsTransaction.findById(t1._id));
+    assert.ok(await Payment.findById(p2._id));
+    assert.ok(await SavingsTransaction.findById(t2._id));
+    assert.ok(await Notification.findById(paymentNotice._id));
+    assert.ok(await Notification.findById(receiptNotice._id));
+    assert.ok(await Notification.findById(siblingNotice._id));
+
+    const refreshedAccount = await SavingsAccount.findById(account._id);
+    assert.strictEqual(refreshedAccount.balancePaisa, 200000);
+  });
+
+  test('deletes only the due when a single linked receipt is shared with another entry', async () => {
+    const member = await makeMember();
+    const account = await makeAccount(member);
+    const entry = await seedPaidEntry({ member, account });
+    const stray = await makeStrayPayment({
+      member,
+      receiptNo: entry.payment.receiptNo.toLowerCase(),
+    });
+    const approval = await seedApproval('savings_due', entry.due._id);
+    const paymentNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entry.payment._id) },
+    });
+
+    const res = await permanentDelete('savings-dues', entry.due._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 0);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 0);
+
+    assert.strictEqual(await SavingsDue.findById(entry.due._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    assert.ok(await Payment.findById(entry.payment._id));
+    assert.ok(await SavingsTransaction.findById(entry.txn._id));
+    assert.ok(await Payment.findById(stray._id));
+    assert.ok(await Notification.findById(paymentNotice._id));
+
+    const refreshedAccount = await SavingsAccount.findById(account._id);
+    assert.strictEqual(refreshedAccount.balancePaisa, 100000);
+  });
+});
+
+describe('permanent delete savings account (ledger account)', () => {
+  test('deletes only the account and its linked history while preserving member, user and other accounts', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
+    const accountA = await makeAccount(member);
+    const accountB = await makeAccount(member);
+    const memberAccount = await MemberSavingsAccount.create({
+      member: member._id,
+      accountNumber: 1,
+      startPeriod: '2026-01',
+      status: 'approved',
+    });
+    const entryA = await seedPaidEntry({ member, account: accountA, memberAccount });
+    const entryB = await seedPaidEntry({ member, account: accountB });
+
+    const approval = await seedApproval('savings_due', entryA.due._id);
+    const paymentNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entryA.payment._id) },
+    });
+    const receiptNotice = await seedNotification(admin._id, {
+      metadata: { receiptNo: entryA.payment.receiptNo.toLowerCase() },
+    });
+    const dueNotice = await seedNotification(admin._id, {
+      metadata: { dueId: String(entryA.due._id) },
+    });
+    const paymentBNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entryB.payment._id) },
+    });
+    const unrelatedNotice = await seedNotification(admin._id);
+    const slipFile = await makeLocalTempFile('private');
+    entryA.payment.slipUrl = slipFile.url;
+    await entryA.payment.save();
+
+    const res = await permanentDelete('savings-accounts', accountA._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.savingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 3);
+    assert.strictEqual(res.body.data.deleted.members, 0);
+    assert.strictEqual(res.body.data.deleted.users, 0);
+    assert.strictEqual(res.body.data.deleted.memberSavingsAccounts, 0);
+
+    assert.strictEqual(await SavingsAccount.findById(accountA._id), null);
+    assert.strictEqual(await SavingsTransaction.findById(entryA.txn._id), null);
+    assert.strictEqual(await Payment.findById(entryA.payment._id), null);
+    assert.strictEqual(await SavingsDue.findById(entryA.due._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    assert.strictEqual(await Notification.findById(paymentNotice._id), null);
+    assert.strictEqual(await Notification.findById(receiptNotice._id), null);
+    assert.strictEqual(await Notification.findById(dueNotice._id), null);
+    assert.strictEqual(await pathExists(slipFile.absolutePath), false);
+
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(linkedUser._id));
+    assert.ok(await MemberSavingsAccount.findById(memberAccount._id));
+    assert.ok(await SavingsAccount.findById(accountB._id));
+    assert.ok(await SavingsTransaction.findById(entryB.txn._id));
+    assert.ok(await Payment.findById(entryB.payment._id));
+    assert.ok(await SavingsDue.findById(entryB.due._id));
+    assert.ok(await Notification.findById(paymentBNotice._id));
+    assert.ok(await Notification.findById(unrelatedNotice._id));
+    const refreshedAccountB = await SavingsAccount.findById(accountB._id);
+    assert.strictEqual(refreshedAccountB.balancePaisa, 100000);
+
+    const audit = await AuditLog.findOne({
+      action: 'savings_account.hard_deleted',
+      entityType: 'SavingsAccount',
+      entityId: accountA._id,
+    });
+    assert.ok(audit);
+    assert.strictEqual(audit.before.accountNo, accountA.accountNo);
+  });
+
+  test('deletes an empty savings account without touching member or user', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
+    const account = await makeAccount(member);
+
+    const res = await permanentDelete('savings-accounts', account._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.savingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 0);
+    assert.strictEqual(res.body.data.deleted.payments, 0);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 0);
+
+    assert.strictEqual(await SavingsAccount.findById(account._id), null);
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(linkedUser._id));
+  });
+});
+
+describe('permanent delete member savings account (monthly account)', () => {
+  test('deletes only that monthly account and its history, recalculates surviving balance, preserves parent and sibling account', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
+    const ledgerAccount = await makeAccount(member);
+    const msaA = await MemberSavingsAccount.create({
+      member: member._id,
+      accountNumber: 1,
+      startPeriod: '2026-01',
+      status: 'approved',
+    });
+    const msaB = await MemberSavingsAccount.create({
+      member: member._id,
+      accountNumber: 2,
+      startPeriod: '2026-02',
+      status: 'approved',
+    });
+    const entryA = await seedPaidEntry({ member, account: ledgerAccount, memberAccount: msaA });
+    const entryB = await seedPaidEntry({ member, account: ledgerAccount, memberAccount: msaB });
+    const approval = await seedApproval('savings_due', entryA.due._id);
+    const dueNotice = await seedNotification(admin._id, {
+      metadata: { dueId: String(entryA.due._id) },
+    });
+    const paymentNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entryA.payment._id) },
+    });
+    const receiptNotice = await seedNotification(admin._id, {
+      metadata: { receiptNo: entryA.payment.receiptNo.toLowerCase() },
+    });
+    const paymentBNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entryB.payment._id) },
+    });
+    const unrelatedNotice = await seedNotification(admin._id);
+    const slipFile = await makeLocalTempFile('private');
+    entryA.payment.slipUrl = slipFile.url;
+    await entryA.payment.save();
+
+    const res = await permanentDelete('member-savings-accounts', msaA._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.memberSavingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 1);
+    assert.strictEqual(res.body.data.deleted.payments, 1);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 1);
+    assert.strictEqual(res.body.data.deleted.approvalRequests, 1);
+    assert.strictEqual(res.body.data.deleted.notifications, 3);
+    assert.strictEqual(res.body.data.deleted.savingsAccounts, 0);
+    assert.strictEqual(res.body.data.deleted.members, 0);
+    assert.strictEqual(res.body.data.deleted.users, 0);
+
+    assert.strictEqual(await MemberSavingsAccount.findById(msaA._id), null);
+    assert.strictEqual(await SavingsDue.findById(entryA.due._id), null);
+    assert.strictEqual(await Payment.findById(entryA.payment._id), null);
+    assert.strictEqual(await SavingsTransaction.findById(entryA.txn._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    assert.strictEqual(await Notification.findById(dueNotice._id), null);
+    assert.strictEqual(await Notification.findById(paymentNotice._id), null);
+    assert.strictEqual(await Notification.findById(receiptNotice._id), null);
+    assert.strictEqual(await pathExists(slipFile.absolutePath), false);
+
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(linkedUser._id));
+    assert.ok(await MemberSavingsAccount.findById(msaB._id));
+    assert.ok(await SavingsDue.findById(entryB.due._id));
+    assert.ok(await Payment.findById(entryB.payment._id));
+    const keptTxn = await SavingsTransaction.findById(entryB.txn._id);
+    assert.ok(keptTxn);
+    assert.strictEqual(keptTxn.balanceAfterPaisa, 100000);
+    assert.ok(await Notification.findById(paymentBNotice._id));
+    assert.ok(await Notification.findById(unrelatedNotice._id));
+    assert.ok(await SavingsAccount.findById(ledgerAccount._id));
+    const refreshedAccount = await SavingsAccount.findById(ledgerAccount._id);
+    assert.strictEqual(refreshedAccount.balancePaisa, 100000);
+
+    const audit = await AuditLog.findOne({
+      action: 'member_savings_account.hard_deleted',
+      entityType: 'MemberSavingsAccount',
+      entityId: msaA._id,
+    });
+    assert.ok(audit);
+    assert.strictEqual(audit.before.accountNumber, 1);
+  });
+
+  test('deletes a pending monthly account with no dues or entries', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
+    const msa = await MemberSavingsAccount.create({
+      member: member._id,
+      accountNumber: 1,
+      startPeriod: '2026-04',
+      status: 'pending',
+    });
+
+    const res = await permanentDelete('member-savings-accounts', msa._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    assert.strictEqual(res.body.data.deleted.memberSavingsAccounts, 1);
+    assert.strictEqual(res.body.data.deleted.savingsDues, 0);
+    assert.strictEqual(res.body.data.deleted.payments, 0);
+    assert.strictEqual(res.body.data.deleted.savingsTransactions, 0);
+
+    assert.strictEqual(await MemberSavingsAccount.findById(msa._id), null);
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(linkedUser._id));
+  });
+});
+
+describe('permanent delete member', () => {
+  test('cascades through all member records, files and notifications while preserving audit logs and other members', async () => {
+    const { member, linkedUser } = await makeLinkedMember();
+    const account = await makeAccount(member);
+    const memberAccount = await MemberSavingsAccount.create({
+      member: member._id,
+      accountNumber: 1,
+      startPeriod: '2026-01',
+      status: 'approved',
+    });
+    const entry = await seedPaidEntry({ member, account, memberAccount });
+    const extraDue = await makeDue(member, {
+      savingsAccount: memberAccount._id,
+      period: `EXTRA-${++seq}`,
+    });
+    const approval = await seedApproval('savings_due', entry.due._id);
+    const reminder = await seedReminder(member);
+    const scheme = await makeScheme('monthly');
+    const enrollment = await makeEnrollment(member, scheme);
+    const docPublicId = `test/docs/member-doc-${++seq}`;
+    const doc = await seedDocument({
+      member: member._id,
+      file: {
+        url: `https://res.cloudinary.com/demo/raw/upload/v123/${docPublicId}.pdf`,
+        publicId: docPublicId,
+        originalName: 'member-doc.pdf',
+        mimeType: 'application/pdf',
+        size: 1000,
+        resourceType: 'raw',
+      },
+    });
+    const slipPublicId = `test/payments/member-slip-${++seq}`;
+    entry.payment.slipPublicId = slipPublicId;
+    entry.payment.slipMimeType = 'image/png';
+    await entry.payment.save();
+
+    const localPhoto = await makeLocalTempFile('private');
+    const localNomineePhoto = await makeLocalTempFile('public');
+    member.photo = localPhoto.url;
+    member.nidDocument = `https://res.cloudinary.com/demo/image/upload/v123/shopnonir/members/${member._id}/nid.jpg`;
+    member.nominees = [
+      {
+        name: 'Nominee One',
+        relation: 'Wife',
+        nid: `NOM${++seq}${Date.now() % 1000}`,
+        percentage: 100,
+        photo: localNomineePhoto.url,
+        nidDocument: `https://res.cloudinary.com/demo/raw/upload/v123/shopnonir/members/${member._id}/nominee-nid.pdf`,
+      },
+    ];
+    await member.save();
+
+    const userNotice = await seedNotification(linkedUser._id);
+    const docNotice = await seedNotification(admin._id, {
+      metadata: { documentId: String(doc._id) },
+    });
+    const paymentNotice = await seedNotification(admin._id, {
+      metadata: { paymentId: String(entry.payment._id) },
+    });
+    const receiptNotice = await seedNotification(admin._id, {
+      metadata: { receiptNo: entry.payment.receiptNo.toLowerCase() },
+    });
+    const dueNotice = await seedNotification(admin._id, {
+      metadata: { dueId: String(entry.due._id) },
+    });
+    const kycNotice = await seedNotification(admin._id, {
+      metadata: {
+        userId: String(linkedUser._id),
+        memberCode: String(member._id),
+      },
+    });
+    const mentionNotice = await seedNotification(admin._id, {
+      metadata: { mentionedMemberId: String(member._id) },
+    });
+    const unrelatedNotice = await seedNotification(admin._id);
+    const keepAudit = await AuditLog.create({
+      action: 'member.keep_audit',
+      entityType: 'Member',
+      entityId: member._id,
+      summary: 'must survive cascade',
+    });
+
+    const other = await makeLinkedMember();
+    const otherAccount = await makeAccount(other.member);
+    const otherMsa = await MemberSavingsAccount.create({
+      member: other.member._id,
+      accountNumber: 1,
+      startPeriod: '2026-01',
+      status: 'approved',
+    });
+    const otherEntry = await seedPaidEntry({
+      member: other.member,
+      account: otherAccount,
+      memberAccount: otherMsa,
+    });
+    const otherReminder = await seedReminder(other.member);
+    const otherEnrollment = await makeEnrollment(other.member, scheme);
+    const otherDoc = await seedDocument({ member: other.member._id });
+    const otherApproval = await seedApproval('savings_due', otherEntry.due._id);
+    const otherNotice = await seedNotification(other.linkedUser._id);
+
+    const res = await permanentDelete('members', member._id, adminToken);
+    assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+    const deleted = res.body.data.deleted;
+    assert.strictEqual(deleted.members, 1);
+    assert.strictEqual(deleted.users, 1);
+    assert.strictEqual(deleted.savingsAccounts, 1);
+    assert.strictEqual(deleted.memberSavingsAccounts, 1);
+    assert.strictEqual(deleted.savingsDues, 2);
+    assert.strictEqual(deleted.payments, 1);
+    assert.strictEqual(deleted.savingsTransactions, 1);
+    assert.strictEqual(deleted.savingsReminders, 1);
+    assert.strictEqual(deleted.schemeEnrollments, 1);
+    assert.strictEqual(deleted.documents, 1);
+    assert.strictEqual(deleted.approvalRequests, 1);
+    assert.strictEqual(deleted.notifications, 7);
+
+    assert.strictEqual(await Member.findById(member._id), null);
+    assert.strictEqual(await User.findById(linkedUser._id), null);
+    assert.strictEqual(await SavingsAccount.findById(account._id), null);
+    assert.strictEqual(await MemberSavingsAccount.findById(memberAccount._id), null);
+    assert.strictEqual(await SavingsDue.findById(entry.due._id), null);
+    assert.strictEqual(await SavingsDue.findById(extraDue._id), null);
+    assert.strictEqual(await Payment.findById(entry.payment._id), null);
+    assert.strictEqual(await SavingsTransaction.findById(entry.txn._id), null);
+    assert.strictEqual(await SavingsReminder.findById(reminder._id), null);
+    assert.strictEqual(await SchemeEnrollment.findById(enrollment._id), null);
+    assert.strictEqual(await Document.findById(doc._id), null);
+    assert.strictEqual(await ApprovalRequest.findById(approval._id), null);
+    for (const notice of [
+      userNotice,
+      docNotice,
+      paymentNotice,
+      receiptNotice,
+      dueNotice,
+      kycNotice,
+      mentionNotice,
+    ]) {
+      assert.strictEqual(await Notification.findById(notice._id), null);
+    }
+    assert.ok(await Notification.findById(unrelatedNotice._id));
+    assert.ok(await AuditLog.findById(keepAudit._id));
+
+    assert.ok(await Member.findById(other.member._id));
+    assert.ok(await User.findById(other.linkedUser._id));
+    assert.ok(await SavingsAccount.findById(otherAccount._id));
+    assert.ok(await MemberSavingsAccount.findById(otherMsa._id));
+    assert.ok(await SavingsDue.findById(otherEntry.due._id));
+    assert.ok(await Payment.findById(otherEntry.payment._id));
+    assert.ok(await SavingsTransaction.findById(otherEntry.txn._id));
+    assert.ok(await SavingsReminder.findById(otherReminder._id));
+    assert.ok(await SchemeEnrollment.findById(otherEnrollment._id));
+    assert.ok(await Document.findById(otherDoc._id));
+    assert.ok(await ApprovalRequest.findById(otherApproval._id));
+    assert.ok(await Notification.findById(otherNotice._id));
+    assert.ok(await SavingsScheme.findById(scheme._id));
+
+    assert.strictEqual(await pathExists(localPhoto.absolutePath), false);
+    assert.strictEqual(await pathExists(localNomineePhoto.absolutePath), false);
+    assert.ok(cloudinaryDestroyed.some(
+      (call) => call.publicId === slipPublicId && call.resourceType === 'image',
+    ));
+    assert.ok(cloudinaryDestroyed.some(
+      (call) => call.publicId === docPublicId && call.resourceType === 'raw',
+    ));
+    assert.ok(cloudinaryDestroyed.some(
+      (call) => call.publicId === `shopnonir/members/${member._id}/nid` && call.resourceType === 'image',
+    ));
+    assert.ok(cloudinaryDestroyed.some(
+      (call) => call.publicId === `shopnonir/members/${member._id}/nominee-nid.pdf` && call.resourceType === 'raw',
+    ));
+    assert.ok(!cloudinaryDestroyed.some((call) => call.publicId === otherDoc.file.publicId));
+
+    const audit = await AuditLog.findOne({
+      action: 'member.hard_deleted',
+      entityType: 'Member',
+      entityId: member._id,
+    });
+    assert.ok(audit);
+    assert.strictEqual(audit.actor.toString(), admin._id.toString());
+    assert.strictEqual(audit.before.code, member.code);
+  });
+
+  test('blocks permanent member deletion for a linked Super Admin user', async () => {
+    const member = await makeMember();
+    const superAdmin = await createUser(ROLES.SUPER_ADMIN, { memberId: member._id });
+    member.userId = superAdmin._id;
+    await member.save();
+    const account = await makeAccount(member);
+
+    const res = await permanentDelete('members', member._id, adminToken);
+    assert.strictEqual(res.status, 400, JSON.stringify(res.body));
+    assert.strictEqual(res.body.error.code, 'SUPER_ADMIN_DELETE_FORBIDDEN');
+
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(superAdmin._id));
+    assert.ok(await SavingsAccount.findById(account._id));
+  });
+
+  test('blocks permanent member deletion when the member is linked to the current actor', async () => {
+    const member = await makeMember();
+    member.userId = admin._id;
+    await member.save();
+    const account = await makeAccount(member);
+
+    const res = await permanentDelete('members', member._id, adminToken);
+    assert.strictEqual(res.status, 400, JSON.stringify(res.body));
+    assert.strictEqual(res.body.error.code, 'SELF_DELETION_FORBIDDEN');
+
+    assert.ok(await Member.findById(member._id));
+    assert.ok(await User.findById(admin._id));
+    assert.ok(await SavingsAccount.findById(account._id));
   });
 });
 

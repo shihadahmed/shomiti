@@ -20,7 +20,9 @@ import {
   Select,
   Textarea,
   Alert,
+  formatMoney,
 } from '@/components/ui/common';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import { toast } from 'react-toastify';
 
 export function SavingsAccountsSection() {
@@ -185,7 +187,7 @@ export function SavingsAccountsSection() {
                   {tr('savings.monthlyPrincipal')}
                 </p>
                 <p className="font-bold text-brand-900 text-lg">
-                  ৳{(Math.round(activeSettings.monthlyPrincipalPaisa || 0) / 100).toLocaleString()}
+                  {formatMoney(activeSettings.monthlyPrincipalPaisa || 0)}
                 </p>
               </div>
               <div className="p-3 bg-white rounded-lg border border-brand-100">
@@ -193,7 +195,7 @@ export function SavingsAccountsSection() {
                   {tr('savings.halfYearlyPrincipal')}
                 </p>
                 <p className="font-bold text-brand-900 text-lg">
-                  ৳{(Math.round(activeSettings.halfYearlyPrincipalPaisa || 0) / 100).toLocaleString()}
+                  {formatMoney(activeSettings.halfYearlyPrincipalPaisa || 0)}
                 </p>
               </div>
               <div className="p-3 bg-white rounded-lg border border-brand-100">
@@ -274,6 +276,13 @@ export function SavingsAccountsSection() {
                       </div>
                       <div className="flex items-center gap-2">
                         {getStatusBadge(account.status)}
+                        <PermanentDeleteButton
+                          entity="member-savings-accounts"
+                          id={account._id}
+                          label={`#${account.accountNumber}`}
+                          recordType="Monthly Savings Account"
+                          onDeleted={() => reloadAccounts?.({ quiet: true })}
+                        />
                       </div>
                     </div>
                   </div>
@@ -372,6 +381,13 @@ export function SavingsAccountsSection() {
                           {tr('savings.accounts.rejectedOn')}: {formatDate(app.reviewedAt)}
                         </span>
                       )}
+                      <PermanentDeleteButton
+                        entity="member-savings-accounts"
+                        id={app._id}
+                        label={`#${app.accountNumber}`}
+                        recordType="Monthly Savings Account"
+                        onDeleted={() => reloadAccounts?.({ quiet: true })}
+                      />
                     </div>
                   </div>
                 </div>

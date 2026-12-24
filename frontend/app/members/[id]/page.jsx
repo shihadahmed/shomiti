@@ -12,6 +12,7 @@ import AppShell from '@/components/layout/AppShell';
 import MemberAccessModal from '@/components/members/MemberAccessModal';
 import MemberProfileView from '@/components/members/MemberProfileView';
 import { ManualEntryModal } from '@/components/savings/ManualEntryModal';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import {
   Icon,
   Button,
@@ -27,7 +28,7 @@ const TABS = [
   { id: 'overview', label: 'Overview', icon: 'user' },
   { id: 'savings', label: 'Savings Accounts', icon: 'wallet' },
   { id: 'payments', label: 'Payment History', icon: 'creditCard' },
-  { id: 'transactions', label: 'Transaction History', icon: 'list' },
+  { id: 'transactions', label: 'Transactions', icon: 'list' },
   { id: 'documents', label: 'Documents & NID', icon: 'fileText' },
 ];
 
@@ -142,11 +143,18 @@ export default function MemberProfilePage() {
     { enabled: isAuthenticated && !!memberId && activeTab === 'documents' }
   );
 
-  const { data: transactionsData } = useApi(
+  const { data: transactionsData, reload: reloadTransactions } = useApi(
     `/members/${memberId}/transactions`,
     { limit: 20 },
     { enabled: isAuthenticated && !!memberId && activeTab === 'transactions' }
   );
+
+  const refreshMemberProfile = () => {
+    reload?.({ quiet: true });
+    reloadMonthly?.({ quiet: true });
+    reloadPayments?.({ quiet: true });
+    reloadTransactions?.({ quiet: true });
+  };
 
   const getOrdinalSuffix = (day) => {
     if (day >= 11 && day <= 13) return 'th';
@@ -485,8 +493,7 @@ export default function MemberProfilePage() {
       Number(activeSettings?.monthlyPrincipalPaisa) ||
       Number(primaryAccount?.scheme?.monthlyPrincipalPaisa) ||
       Number(timelineEntries[0]?.principalPaisa) ||
-      0;
-    const monthlyPrincipal = monthlyPrincipalPaisa / 100;
+      0;
     const lateFeePercent = Number(activeSettings?.lateFeePercent || primaryAccount?.scheme?.lateFeePercent || 5);
     const dueDayLabel = `${dueDay}${getOrdinalSuffix(dueDay)} Every Month`;
     const now = new Date();
@@ -541,7 +548,7 @@ export default function MemberProfilePage() {
                 {tr('savings.monthlyDepositAmount')}
               </p>
               <p className="mt-1 font-mono text-lg font-bold text-brand-900">
-                ৳{monthlyPrincipal.toLocaleString()}
+                {formatMoney(monthlyPrincipalPaisa)}
               </p>
             </div>
             <div className="p-3.5 bg-white rounded-xl border border-brand-100">
@@ -568,7 +575,7 @@ export default function MemberProfilePage() {
               <Icon name="info" className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
               <p className="text-sm text-amber-900">
                 {tr('savings.depositPolicyInfo', {
-                  amount: monthlyPrincipal.toLocaleString(),
+                  amount: formatMoney(monthlyPrincipalPaisa),
                   day: dueDay,
                   suffix: getOrdinalSuffix(dueDay),
                   lateFee: lateFeePercent,
@@ -577,6 +584,53 @@ export default function MemberProfilePage() {
             </div>
           </div>
         </div>
+
+        {/* 1b. ALL SAVINGS (LEDGER) ACCOUNTS */}
+        {accounts.length > 0 && (
+          <div className="rounded-2xl border border-brand-200/80 bg-white shadow-xs overflow-hidden">
+            <div className="p-4 sm:px-5 border-b border-brand-100">
+              <h4 className="text-sm font-semibold text-brand-900 flex items-center gap-2">
+                <Icon name="wallet" className="h-4 w-4 text-brand-600" />
+                {lang === 'bn' ? 'সঞ্চয় হিসাবসমূহ' : 'Savings Accounts'} ({accounts.length})
+              </h4>
+            </div>
+            <div className="divide-y divide-brand-100">
+              {accounts.map((account) => (
+                <div
+                  key={account._id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+                      <Icon name="wallet" className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-sm font-semibold text-brand-900">
+                        {account.accountNo}
+                      </p>
+                      <p className="truncate text-xs capitalize text-brand-500">
+                        {account.type || 'savings'}
+                        {account.status ? ` · ${account.status}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm font-bold text-emerald-700">
+                      {formatMoney(account.balancePaisa || 0)}
+                    </span>
+                    <PermanentDeleteButton
+                      entity="savings-accounts"
+                      id={account._id}
+                      label={account.accountNo}
+                      recordType="Savings Account"
+                      onDeleted={refreshMemberProfile}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 2. MONTH & YEAR RANGE FILTER */}
         <div className="rounded-2xl border border-brand-200/80 bg-white p-5 shadow-xs">
@@ -1035,6 +1089,13 @@ export default function MemberProfilePage() {
                           <Icon name="download" className="h-4 w-4" />
                         </button>
                       )}
+                      <PermanentDeleteButton
+                        entity="payments"
+                        id={payment._id}
+                        label={payment.paymentNo || payment.receiptNo}
+                        recordType="Payment"
+                        onDeleted={refreshMemberProfile}
+                      />
                     </div>
                   </td>
                 </tr>
@@ -1122,6 +1183,7 @@ export default function MemberProfilePage() {
               <th scope="col" className="px-4 py-3.5">{tr('common.amount')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.balance')}</th>
               <th scope="col" className="px-4 py-3.5">{tr('common.status')}</th>
+              <th scope="col" className="px-5 py-3.5 text-right">{tr('common.actions')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-brand-100/80 bg-white">
@@ -1135,10 +1197,10 @@ export default function MemberProfilePage() {
                   {txn.txnNo || txn.receiptNo || '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 font-mono text-brand-900">
-                  {formatMoney(txn.amountPaisa / 100)}
+                  {formatMoney(txn.amountPaisa || 0)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-brand-900">
-                  {txn.balanceAfterPaisa !== undefined ? formatMoney(txn.balanceAfterPaisa / 100) : '—'}
+                  {txn.balanceAfterPaisa !== undefined ? formatMoney(txn.balanceAfterPaisa) : '—'}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5">
                   <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
@@ -1148,6 +1210,17 @@ export default function MemberProfilePage() {
                   }`}>
                     {txn.status}
                   </span>
+                </td>
+                <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                  <div className="flex items-center justify-end">
+                    <PermanentDeleteButton
+                      entity="savings-transactions"
+                      id={txn._id}
+                      label={txn.receiptNo || txn.txnNo}
+                      recordType="Savings Transaction"
+                      onDeleted={refreshMemberProfile}
+                    />
+                  </div>
                 </td>
               </tr>
             ))}
@@ -1235,12 +1308,17 @@ export default function MemberProfilePage() {
             variant="secondary"
             onClick={handleDownloadStatement}
             disabled={downloadingStatement}
+            className="h-10 shrink-0 whitespace-nowrap"
           >
             <Icon name="download" className="h-4 w-4 mr-1.5" />
             {downloadingStatement ? tr('common.loading') : tr('statement.downloadStatementPdf')}
           </Button>
           {canManageMembers?.() && (
-            <Button variant="secondary" onClick={() => router.push(`/members/${memberId}/edit`)}>
+            <Button
+              variant="secondary"
+              onClick={() => router.push(`/members/${memberId}/edit`)}
+              className="h-10 shrink-0 whitespace-nowrap"
+            >
               <Icon name="pencilLine" className="h-4 w-4 mr-1.5" />
               {tr('common.edit')}
             </Button>
@@ -1251,22 +1329,27 @@ export default function MemberProfilePage() {
       {/* Modern Tabs Navigation */}
       <div className="mb-6 border-b border-brand-200/70">
         <nav className="flex gap-2 overflow-x-auto pb-1 -mb-px" role="tablist">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 shrink-0 whitespace-nowrap rounded-t-xl px-4 py-2.5 text-xs font-bold transition-all ${
-                activeTab === tab.id
-                  ? 'bg-white text-brand-900 border-b-2 border-brand-800 shadow-xs'
-                  : 'text-brand-500 hover:text-brand-800 hover:bg-brand-50/60'
-              }`}
-            >
-              <Icon name={tab.icon} className="h-4 w-4" />
-              {tr(`members.tabs.${tab.id}`) || tab.label}
-            </button>
-          ))}
+          {TABS.map((tab) => {
+            const labelKey = `members.tabs.${tab.id}`;
+            const translatedLabel = tr(labelKey);
+            const label = translatedLabel === labelKey ? tab.label : translatedLabel;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-2 shrink-0 whitespace-nowrap rounded-t-xl px-4 py-2.5 text-xs font-bold transition-all ${
+                  activeTab === tab.id
+                    ? 'bg-white text-brand-900 border-b-2 border-brand-800 shadow-xs'
+                    : 'text-brand-500 hover:text-brand-800 hover:bg-brand-50/60'
+                }`}
+              >
+                <Icon name={tab.icon} className="h-4 w-4" />
+                {label}
+              </button>
+            );
+          })}
         </nav>
       </div>
 

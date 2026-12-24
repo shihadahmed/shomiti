@@ -8,6 +8,7 @@ import {
   Icon,
   LoadingSpinner,
   EmptyState,
+  formatMoney,
 } from '@/components/ui/common';
 
 const TYPE_LABELS = {
@@ -82,13 +83,6 @@ export default function ReceiptPage() {
       </div>
     );
   }
-
-  const formatMoneyLocal = (paisa) => {
-    if (!paisa) return 'BDT 0.00';
-    const num = Number(paisa);
-    if (isNaN(num)) return 'BDT 0.00';
-    return `BDT ${(num / 100).toLocaleString('en-BD', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
 
   const formatDateLocal = (value) => {
     if (!value) return '-';
@@ -219,12 +213,12 @@ export default function ReceiptPage() {
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-gray-900">{getTypeLabel(receipt.savings?.type)}</span>
-                  <span className="font-mono font-bold text-gray-900">{formatMoneyLocal(receipt.savings?.principal)}</span>
+                  <span className="font-mono font-bold text-gray-900">{formatMoney(receipt.savings?.principalPaisa || 0)}</span>
                 </div>
-                {Number(receipt.savings?.lateFee?.replace('BDT ', '').replace(/,/g, '') || 0) > 0 && (
+                {receipt.savings?.lateFeePaisa > 0 && (
                   <div className="flex justify-between">
                     <span className="text-gray-900">Late Fee</span>
-                    <span className="font-mono font-bold text-gray-900">{formatMoneyLocal(receipt.savings?.lateFee)}</span>
+                    <span className="font-mono font-bold text-gray-900">{formatMoney(receipt.savings?.lateFeePaisa || 0)}</span>
                   </div>
                 )}
                 {receipt.savings?.lateFeeWaived && (
@@ -239,7 +233,7 @@ export default function ReceiptPage() {
             <div className="border-t border-dashed border-gray-300 py-3">
               <div className="flex justify-between">
                 <span className="text-sm font-bold text-teal-700 uppercase tracking-wider">Total Paid</span>
-                <span className="text-lg font-bold text-teal-800 font-mono">{formatMoneyLocal(receipt.savings?.total)}</span>
+                <span className="text-lg font-bold text-teal-800 font-mono">{formatMoney(receipt.savings?.totalPaisa || 0)}</span>
               </div>
             </div>
 

@@ -9,7 +9,7 @@ import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import { toast } from 'react-toastify';
 import PaymentSlipField, { validateSlipFile } from '@/components/payments/PaymentSlipField';
-import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, StatusBadge, SearchInput, FilterBar, Modal } from '@/components/ui/common';
+import { Icon, Button, Input, Select, PageHeader, EmptyState, LoadingSpinner, StatusBadge, SearchInput, FilterBar, Modal, formatMoney } from '@/components/ui/common';
 import { FormSection, FormActions } from '@/components/ui/form';
 
 // Local formatDate to avoid regex parsing issues in webpack
@@ -24,18 +24,6 @@ const formatDate = (value, opts) => {
     year: 'numeric',
     ...(opts?.time ? { hour: '2-digit', minute: '2-digit' } : {}),
   }).format(date);
-};
-
-// Local formatMoney to avoid regex parsing issues in webpack
-const formatMoney = (value) => {
-  if (value === undefined || value === null) return '-';
-  const locale = typeof window !== 'undefined' && document.documentElement.lang === 'bn' ? 'bn-BD' : 'en-BD';
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: 'BDT',
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  }).format(value / 100);
 };
 
 const SAVINGS_TYPES = [

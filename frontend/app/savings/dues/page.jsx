@@ -213,8 +213,8 @@ export default function DuesPage() {
   const totals = dues.reduce(
     (acc, due) => {
       if (due.status === 'due' || due.status === 'overdue') {
-        acc.due += due.totalDue || 0;
-        if (due.status === 'overdue') acc.overdue += due.totalDue || 0;
+        acc.due += due.totalDuePaisa || 0;
+        if (due.status === 'overdue') acc.overdue += due.totalDuePaisa || 0;
       }
       return acc;
     },
@@ -416,7 +416,7 @@ function PayModal({ open, onClose, due, form, errors, onChange, slipFile, onSlip
 
   if (!open || !due) return null;
 
-  const required = due.totalDue || 0;
+  const required = due.totalDuePaisa || 0;
 
   return (
     <Modal isOpen={open} onClose={onClose} title={tr('savings.payTitle')} size="md">

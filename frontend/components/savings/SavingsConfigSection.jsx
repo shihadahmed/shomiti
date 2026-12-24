@@ -18,6 +18,7 @@ import {
   TableCell,
   TableBody,
   formatDate,
+  formatMoney,
 } from '@/components/ui/common';
 
 export function SavingsConfigSection({
@@ -208,11 +209,6 @@ export function SavingsConfigSection({
     }
   };
 
-  const formatTaka = (paisa) =>
-    `৳ ${(Number(paisa || 0) / 100).toLocaleString('en-BD', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    })}`;
 
   if (loading) {
     return (
@@ -281,7 +277,7 @@ export function SavingsConfigSection({
                 {tr('savings.configMonthlyPrincipal')}
               </p>
               <p className="mt-1.5 font-mono text-xl font-extrabold text-brand-950">
-                {formatTaka(activeConfig.monthlyPrincipalPaisa)}
+                {formatMoney(activeConfig.monthlyPrincipalPaisa)}
               </p>
               <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.monthly')}</p>
             </div>
@@ -291,7 +287,7 @@ export function SavingsConfigSection({
                 {tr('savings.configHalfYearlyPrincipal')}
               </p>
               <p className="mt-1.5 font-mono text-xl font-extrabold text-brand-950">
-                {formatTaka(activeConfig.halfYearlyPrincipalPaisa)}
+                {formatMoney(activeConfig.halfYearlyPrincipalPaisa)}
               </p>
               <p className="mt-0.5 text-[11px] text-brand-400">{tr('savings.halfYearly')}</p>
             </div>
@@ -409,10 +405,10 @@ export function SavingsConfigSection({
                         </div>
                       </TableCell>
                       <TableCell className="py-3.5 font-mono text-sm font-semibold text-brand-900">
-                        {formatTaka(config.monthlyPrincipalPaisa)}
+                        {formatMoney(config.monthlyPrincipalPaisa)}
                       </TableCell>
                       <TableCell className="py-3.5 font-mono text-sm font-semibold text-brand-900">
-                        {formatTaka(config.halfYearlyPrincipalPaisa)}
+                        {formatMoney(config.halfYearlyPrincipalPaisa)}
                       </TableCell>
                       <TableCell className="py-3.5 font-mono text-sm text-brand-700">
                         {config.monthlyDueDay}

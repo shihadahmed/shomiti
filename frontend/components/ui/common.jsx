@@ -3,6 +3,7 @@
 import React, { ReactNode, forwardRef, useState, useRef, useEffect, useCallback } from 'react';
 import { t, getLang } from '@/lib/i18n';
 import { useLang } from '@/lib/useLang';
+import { formatMoney as sharedFormatMoney, formatCompact, amountWithTitle } from '@/lib/format';
 import {
   LayoutGrid,
   Users,
@@ -240,7 +241,7 @@ export function EmptyState({ icon = 'file', title, description }) {
   );
 }
 
-export function StatCard({ label, value, icon, sub, tone = 'brand', href }) {
+export function StatCard({ label, value, icon, sub, tone = 'brand', href, title }) {
   const tones = {
     brand: 'bg-brand-100 text-brand-700',
     gold: 'bg-brand-100 text-brand-900',
@@ -252,7 +253,7 @@ export function StatCard({ label, value, icon, sub, tone = 'brand', href }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-brand-500">{label}</p>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-brand-900">{value}</p>
+          <p className="mt-2 text-2xl font-bold tracking-tight text-brand-900" title={title || undefined}>{value}</p>
           {sub && <p className="mt-1 text-xs text-brand-500">{sub}</p>}
         </div>
         <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tones[tone] || tones.brand}`}>
@@ -325,16 +326,7 @@ export const Select = forwardRef(function Select(
   );
 });
 
-export function formatMoney(value, opts) {
-  const locale = getLang() === 'bn' ? 'bn-BD' : 'en-BD';
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: 'BDT',
-    notation: opts?.compact ? 'compact' : 'standard',
-    maximumFractionDigits: opts?.compact ? 1 : 2,
-    minimumFractionDigits: opts?.compact ? 0 : 0,
-  }).format(value / 100);
-}
+export { formatMoney, formatCompact, amountWithTitle } from '@/lib/format';
 
 export function formatDate(value, opts) {
   if (!value) return t('common.na');
@@ -355,18 +347,14 @@ export function formatDate(value, opts) {
  */
 export function useFormatters() {
   const { lang } = useLang();
-  
+
+  // Delegates to the shared paisa->BDT formatter in @/lib/format. Kept behind a
+  // hook so consumers have a single, reactive entry point; the underlying output
+  // is language-independent (Western digits, Indian grouping, Taka prefix).
   const formatMoney = React.useCallback((value, opts) => {
-    const locale = lang === 'bn' ? 'bn-BD' : 'en-BD';
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: 'BDT',
-      notation: opts?.compact ? 'compact' : 'standard',
-      maximumFractionDigits: opts?.compact ? 1 : 2,
-      minimumFractionDigits: opts?.compact ? 0 : 0,
-    }).format(value / 100);
+    return sharedFormatMoney(value, opts);
   }, [lang]);
-  
+
   const formatDate = React.useCallback((value, opts) => {
     if (!value) return t('common.na');
     const date = new Date(value);
@@ -379,7 +367,7 @@ export function useFormatters() {
       ...(opts?.time ? { hour: '2-digit', minute: '2-digit' } : {}),
     }).format(date);
   }, [lang]);
-  
+
   const formatNumber = React.useCallback((value, opts) => {
     const locale = lang === 'bn' ? 'bn-BD' : 'en-BD';
     return new Intl.NumberFormat(locale, {
@@ -387,7 +375,7 @@ export function useFormatters() {
       maximumFractionDigits: opts?.maximumFractionDigits ?? 0,
     }).format(value);
   }, [lang]);
-  
+
   return { formatMoney, formatDate, formatNumber };
 }
 

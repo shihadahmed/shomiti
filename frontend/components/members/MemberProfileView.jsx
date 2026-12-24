@@ -8,6 +8,7 @@ import {
   Badge,
   StatusBadge,
   formatDate,
+  formatMoney,
 } from '@/components/ui/common';
 
 const RELATIONSHIP_LABELS = {
@@ -106,7 +107,7 @@ export default function MemberProfileView({
           <div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-center border-t md:border-t-0 md:border-l border-white/10 pt-4 md:pt-0 md:pl-6 gap-2">
             <span className="text-xs uppercase tracking-wider text-brand-300">{tr('members.totalSavings')}</span>
             <span className="font-mono text-2xl font-black text-emerald-400">
-              {member.savingsBalance !== undefined ? member.savingsBalance : '—'}
+              {member.savingsBalancePaisa !== undefined ? formatMoney(member.savingsBalancePaisa) : '—'}
             </span>
             <span className="text-[11px] text-brand-300">
               {tr('members.joined', { date: member.createdAt || member.joinDate ? formatDate(member.createdAt || member.joinDate) : '—' })}

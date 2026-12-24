@@ -273,7 +273,7 @@ function initialEnrollForm() {
 }
 
 function SchemeListView({ schemes, meta, loading, error, onAdd, onEdit }) {
-  const { tr, formatMoney } = useLang();
+  const { tr } = useLang();
 
   if (loading) {
     return (
@@ -346,7 +346,7 @@ function SchemeListView({ schemes, meta, loading, error, onAdd, onEdit }) {
 }
 
 function EnrollmentListView({ enrollments, meta, loading, error, onEnroll, page, setPage }) {
-  const { tr, formatMoney, formatDate } = useLang();
+  const { tr, formatDate } = useLang();
 
   if (loading) {
     return (

@@ -245,8 +245,11 @@ export const publicReceipt = asyncHandler(async (req, res) => {
         type: TYPE_LABELS[due.savingsType] || 'Savings deposit',
         period: due.period || '-',
         principal: formatMoney(due.principalPaisa ?? payment.amountPaisa),
+        principalPaisa: due.principalPaisa ?? payment.amountPaisa,
         lateFee: formatMoney(due.lateFeePaisa || 0),
+        lateFeePaisa: due.lateFeePaisa || 0,
         total: formatMoney(payment.amountPaisa),
+        totalPaisa: payment.amountPaisa,
         lateFeeWaived: due.lateFeeWaived === true,
       },
       payment: {

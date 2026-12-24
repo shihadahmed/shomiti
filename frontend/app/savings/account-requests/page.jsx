@@ -24,6 +24,7 @@ import {
   Pagination,
   formatDate,
 } from '@/components/ui/common';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import { toast } from 'react-toastify';
 
 export default function SavingsAccountRequestsPage() {
@@ -208,6 +209,13 @@ export default function SavingsAccountRequestsPage() {
                               </Button>
                             </>
                           )}
+                          <PermanentDeleteButton
+                            entity="member-savings-accounts"
+                            id={app._id}
+                            label={`#${app.accountNumber}`}
+                            recordType="Monthly Savings Account"
+                            onDeleted={() => reload()}
+                          />
                         </div>
                       </TableCell>
                     </TableRow>

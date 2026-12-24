@@ -1,5 +1,7 @@
 'use client';
 
+import { formatMoney as sharedFormatMoney, formatNumber as sharedFormatNumber } from '@/lib/format';
+
 const en = {
   'app.name': 'Shopnonir Somobai Somitee',
   'app.nameBn': 'স্বপ্ননীড় সমবায় সমিতি',
@@ -295,6 +297,7 @@ const en = {
   'members.tabs.overview': 'Overview',
   'members.tabs.savings': 'Savings',
   'members.tabs.payments': 'Payments',
+  'members.tabs.transactions': 'Transactions',
   'members.tabs.documents': 'Documents',
   'members.tabs.ledger': 'Ledger',
   'members.personalInfo': 'Personal Information',
@@ -2007,6 +2010,7 @@ const bn = {
   'members.tabs.overview': 'ওভারভিউ',
   'members.tabs.savings': 'সঞ্চয়',
   'members.tabs.payments': 'পেমেন্ট',
+  'members.tabs.transactions': 'লেনদেন',
   'members.tabs.documents': 'নথি',
   'members.tabs.ledger': 'লেজার',
   'members.personalInfo': 'ব্যক্তিগত তথ্য',
@@ -3544,24 +3548,7 @@ export function t(key, params) {
   });
 }
 
-export function formatMoney(value, opts) {
-  const locale = getLang() === 'bn' ? 'bn-BD' : 'en-BD';
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: 'BDT',
-    notation: opts?.compact ? 'compact' : 'standard',
-    maximumFractionDigits: opts?.compact ? 1 : 2,
-    minimumFractionDigits: opts?.compact ? 0 : 0,
-  }).format(value / 100);
-}
-
-export function formatNumber(value, opts) {
-  const locale = getLang() === 'bn' ? 'bn-BD' : 'en-BD';
-  return new Intl.NumberFormat(locale, {
-    notation: opts?.compact ? 'compact' : 'standard',
-    maximumFractionDigits: opts?.maximumFractionDigits ?? 0,
-  }).format(value);
-}
+export { sharedFormatMoney as formatMoney, sharedFormatNumber as formatNumber } from '@/lib/format';
 
 export function formatDate(value, opts) {
   if (!value) return t('common.na');

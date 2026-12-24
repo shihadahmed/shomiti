@@ -10,6 +10,7 @@ import { useApi, apiDelete } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import MemberAccessModal from '@/components/members/MemberAccessModal';
+import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
 import {
   Icon,
   Button,
@@ -382,7 +383,7 @@ export default function MembersPage() {
                         </td>
 
                         <td className="whitespace-nowrap px-5 py-3 text-right font-mono text-sm font-bold text-emerald-700">
-                          {formatMoney(member.savingsBalance || 0)}
+                          {formatMoney(member.savingsBalancePaisa || 0)}
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-3">
@@ -432,6 +433,13 @@ export default function MembersPage() {
                                 </button>
                               </>
                             )}
+                            <PermanentDeleteButton
+                              entity="members"
+                              id={member._id}
+                              label={member.code}
+                              recordType="Member"
+                              onDeleted={reload}
+                            />
                           </div>
                         </td>
                       </tr>

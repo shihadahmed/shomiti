@@ -425,6 +425,7 @@ export async function listMembers(query) {
   return {
     items: rows.map((row) => ({
       ...row,
+      savingsBalancePaisa: row.savingsBalancePaisa || 0,
       savingsBalance: Math.round(row.savingsBalancePaisa || 0) / 100,
       hasPhoto: Boolean(row.photo),
     })),
