@@ -6,6 +6,9 @@ import ApiError from '../utils/ApiError.js';
 import { periodOf, listMonthlyPeriods } from './monthly-savings.service.js';
 import { writeAudit } from '../utils/audit.js';
 import { SAVINGS_TYPES, MEMBER_SAVINGS_ACCOUNT_STATUS } from '../config/constants.js';
+import { rootScopeFor, withDeleted } from '../utils/softDeleteScope.js';
+import { isSuperAdmin } from '../utils/recordRoles.js';
+import { findSortedWithDeletedRoots } from './deletion/managementList.service.js';
 
 function assertObjectId(id, label) {
   if (!mongoose.isValidObjectId(id)) {
@@ -92,13 +95,32 @@ export async function ensureDefaultAccount(memberId, actor, req) {
 /**
  * Get all savings accounts for a member, ensuring default account exists.
  */
-export async function getMemberAccounts(memberId, actor, req) {
+export async function getMemberAccounts(memberId, actor, req, { includeDeletedRoots = false } = {}) {
   assertObjectId(memberId, 'member');
 
   // Ensure default account exists
   await ensureDefaultAccount(memberId, actor, req);
 
-  return MemberSavingsAccount.find({ member: memberId }).sort({ accountNumber: 1 }).lean();
+  if (includeDeletedRoots && !isSuperAdmin(actor)) {
+    throw ApiError.forbidden('Role not allowed.', 'ROLE_NOT_ALLOWED');
+  }
+
+  if (includeDeletedRoots) {
+    return findSortedWithDeletedRoots({
+      model: MemberSavingsAccount,
+      match: { member: memberId },
+      sort: { accountNumber: 1 },
+      actor,
+      populate: [{ path: 'deletedBy', select: 'name role' }],
+    });
+  }
+
+  return MemberSavingsAccount.find({
+    member: memberId,
+    status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+  })
+    .sort({ accountNumber: 1 })
+    .lean();
 }
 
 /**
@@ -261,23 +283,26 @@ export async function rejectAccount(accountId, { rejectionReason }, actor, req) 
 /**
  * Get paginated list of pending applications for admin review.
  */
-export async function getPendingApplications({ page = 1, limit = 20, search = '' } = {}) {
+export async function getPendingApplications({ page = 1, limit = 20, search = '', actor = null } = {}) {
   const skip = (page - 1) * limit;
+  const options = rootScopeFor(actor);
+  const memberMatch = isSuperAdmin(actor)
+    ? { $expr: { $eq: ['$_id', '$$memberId'] }, $or: [{ deletedAt: null }, { deletedAsRoot: true }] }
+    : { $expr: { $eq: ['$_id', '$$memberId'] }, deletedAt: null };
 
   const matchStage = { status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING };
 
-  // If search provided, we need to join with Member collection
   let pipeline = [
     { $match: matchStage },
     {
       $lookup: {
         from: 'members',
-        localField: 'member',
-        foreignField: '_id',
+        let: { memberId: '$member' },
+        pipeline: [{ $match: memberMatch }],
         as: 'memberDoc',
       },
     },
-    { $unwind: '$memberDoc' },
+    { $unwind: { path: '$memberDoc', preserveNullAndEmptyArrays: true } },
   ];
 
   if (search) {
@@ -295,7 +320,8 @@ export async function getPendingApplications({ page = 1, limit = 20, search = ''
   }
 
   pipeline.push(
-    { $sort: { createdAt: -1 } },
+    { $addFields: { __deletedRank: { $cond: [{ $eq: ['$memberDoc.deletedAt', null] }, 0, 1] } } },
+    { $sort: { __deletedRank: 1, createdAt: -1 } },
     { $skip: skip },
     { $limit: limit },
     {
@@ -306,6 +332,11 @@ export async function getPendingApplications({ page = 1, limit = 20, search = ''
         note: 1,
         status: 1,
         createdAt: 1,
+        deletedAt: 1,
+        deletedBy: 1,
+        deletionBatch: 1,
+        deletedAsRoot: 1,
+        createdBy: 1,
         member: {
           _id: '$memberDoc._id',
           code: '$memberDoc.code',
@@ -318,12 +349,17 @@ export async function getPendingApplications({ page = 1, limit = 20, search = ''
   );
 
   const [items, total] = await Promise.all([
-    MemberSavingsAccount.aggregate(pipeline),
+    MemberSavingsAccount.aggregate(pipeline, options),
     MemberSavingsAccount.countDocuments(matchStage),
   ]);
 
-  return {
+  const populated = await MemberSavingsAccount.populate(
     items,
+    [{ path: 'deletedBy', select: 'name role', options }],
+  );
+
+  return {
+    items: populated,
     meta: {
       page: Number(page),
       limit: Number(limit),
@@ -336,44 +372,61 @@ export async function getPendingApplications({ page = 1, limit = 20, search = ''
 /**
  * Get a single application by ID with member details.
  */
-export async function getApplicationById(accountId) {
+export async function getApplicationById(accountId, actor = null) {
   assertObjectId(accountId, 'account');
+  const options = rootScopeFor(actor);
+  const memberMatch = isSuperAdmin(actor)
+    ? { $expr: { $eq: ['$_id', '$$memberId'] }, $or: [{ deletedAt: null }, { deletedAsRoot: true }] }
+    : { $expr: { $eq: ['$_id', '$$memberId'] }, deletedAt: null };
 
-  const result = await MemberSavingsAccount.aggregate([
-    { $match: { _id: new mongoose.Types.ObjectId(accountId) } },
-    {
-      $lookup: {
-        from: 'members',
-        localField: 'member',
-        foreignField: '_id',
-        as: 'memberDoc',
-      },
-    },
-    { $unwind: '$memberDoc' },
-    {
-      $project: {
-        _id: 1,
-        accountNumber: 1,
-        startPeriod: 1,
-        note: 1,
-        status: 1,
-        rejectionReason: 1,
-        reviewedBy: 1,
-        reviewedAt: 1,
-        createdAt: 1,
-        createdBy: 1,
-        member: {
-          _id: '$memberDoc._id',
-          code: '$memberDoc.code',
-          fullName: '$memberDoc.fullName',
-          fullNameBn: '$memberDoc.fullNameBn',
-          phone: '$memberDoc.phone',
+  const result = await MemberSavingsAccount.aggregate(
+    [
+      { $match: { _id: new mongoose.Types.ObjectId(accountId), status: MEMBER_SAVINGS_ACCOUNT_STATUS.PENDING } },
+      {
+        $lookup: {
+          from: 'members',
+          let: { memberId: '$member' },
+          pipeline: [{ $match: memberMatch }],
+          as: 'memberDoc',
         },
       },
-    },
-  ]);
+      { $unwind: { path: '$memberDoc', preserveNullAndEmptyArrays: true } },
+      {
+        $project: {
+          _id: 1,
+          accountNumber: 1,
+          startPeriod: 1,
+          note: 1,
+          status: 1,
+          rejectionReason: 1,
+          reviewedBy: 1,
+          reviewedAt: 1,
+          createdAt: 1,
+          deletedAt: 1,
+          deletedBy: 1,
+          deletionBatch: 1,
+          deletedAsRoot: 1,
+          createdBy: 1,
+          member: {
+            _id: '$memberDoc._id',
+            code: '$memberDoc.code',
+            fullName: '$memberDoc.fullName',
+            fullNameBn: '$memberDoc.fullNameBn',
+            phone: '$memberDoc.phone',
+          },
+        },
+      },
+    ],
+    options,
+  );
 
-  return result[0] || null;
+  const [doc] = result;
+  if (!doc) return null;
+  const populated = await MemberSavingsAccount.populate(
+    [doc],
+    [{ path: 'deletedBy', select: 'name role', options }],
+  );
+  return populated[0] || null;
 }
 
 export default {

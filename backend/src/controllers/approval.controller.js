@@ -35,7 +35,7 @@ export const cancel = asyncHandler(async (req, res) => {
 });
 
 export const listSlips = asyncHandler(async (req, res) => {
-  const result = await savingsService.listPaymentSlips(req.query);
+  const result = await savingsService.listPaymentSlips(req.query, req.user);
   res.json({ success: true, data: result });
 });
 

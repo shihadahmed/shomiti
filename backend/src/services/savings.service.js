@@ -9,6 +9,8 @@ import Payment from '../models/Payment.js';
 import SavingsScheme from '../models/SavingsScheme.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
+import { rootScopeFor, withDeleted } from '../utils/softDeleteScope.js';
+import { listWithDeletedRoots } from './deletion/managementList.service.js';
 import {
   nextMemberTxnSeq,
   formatMemberTxnNo,
@@ -1172,7 +1174,7 @@ async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() 
   return txn;
 }
 
-export async function listPaymentSlips(query = {}) {
+export async function listPaymentSlips(query = {}, actor = null) {
   const { page, limit, skip } = getPagination(query);
   const filter = {};
 
@@ -1189,20 +1191,21 @@ export async function listPaymentSlips(query = {}) {
     ];
   }
 
-  const [items, total] = await Promise.all([
-    Payment.find(filter)
-      .sort({ status: 1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('member', 'code fullName fullNameBn phone')
-      .populate('savingsDue', 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status')
-      .populate('transaction', 'txnNo receiptNo status')
-      .populate('createdBy', 'name role')
-      .populate('confirmedBy', 'name role'),
-    Payment.countDocuments(filter),
-  ]);
-
-  return { items, meta: paginationMeta(total, page, limit) };
+  return listWithDeletedRoots({
+    model: Payment,
+    match: filter,
+    sort: { status: 1, createdAt: -1 },
+    query,
+    actor,
+    populate: [
+      { path: 'member', select: 'code fullName fullNameBn phone' },
+      { path: 'savingsDue', select: 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status' },
+      { path: 'transaction', select: 'txnNo receiptNo status' },
+      { path: 'createdBy', select: 'name role' },
+      { path: 'confirmedBy', select: 'name role' },
+      { path: 'deletedBy', select: 'name role' },
+    ],
+  });
 }
 
 export async function getPaymentSlipById(id) {
@@ -1243,32 +1246,36 @@ export async function getPaymentByReceiptNo(receiptNo) {
 }
 
 /** Member-facing payment history (populated with recorder/confirmer names). */
-export async function listMemberPayments(memberId, query = {}) {
+export async function listMemberPayments(memberId, query = {}, actor = null) {
   assertObjectId(memberId, 'member');
-  const { page, limit } = getPagination(query);
-  const skip = (page - 1) * limit;
-  const filter = { member: memberId };
+  if (actor) {
+    const parent = await Member.findById(memberId).select('_id');
+    if (!parent) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+  }
+
+  const filter = { member: new mongoose.Types.ObjectId(memberId) };
 
   if (query.status && query.status !== 'all') filter.status = query.status;
   if (query.method) filter.method = query.method;
   if (query.search?.trim()) {
-    const regex = new RegExp(escapeRegex(query.search.trim()), 'i');
+    const regex = new RegExp(escapeRegex(query.search.trim(), 'i'));
     filter.$or = [{ paymentNo: regex }, { receiptNo: regex }, { providerRef: regex }];
   }
 
-  const [items, total] = await Promise.all([
-    Payment.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('savingsDue', 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status')
-      .populate('transaction', 'txnNo receiptNo status')
-      .populate('createdBy', 'name')
-      .populate('confirmedBy', 'name'),
-    Payment.countDocuments(filter),
-  ]);
-
-  return { items, meta: paginationMeta(total, page, limit) };
+  return listWithDeletedRoots({
+    model: Payment,
+    match: filter,
+    sort: { createdAt: -1 },
+    query,
+    actor,
+    populate: [
+      { path: 'savingsDue', select: 'dueNo period savingsType principalPaisa lateFeePaisa totalDuePaisa dueDate status' },
+      { path: 'transaction', select: 'txnNo receiptNo status' },
+      { path: 'createdBy', select: 'name' },
+      { path: 'confirmedBy', select: 'name' },
+      { path: 'deletedBy', select: 'name role' },
+    ],
+  });
 }
 
 export async function createOfflinePayment(payload, actor, req, { idempotencyKey } = {}) {
@@ -1660,14 +1667,14 @@ export async function getPaymentSlipFile(id, actor) {
   };
 }
 
-export async function listDues(query = {}) {
+export async function listDues(query = {}, actor = null) {
   await refreshOverdueDuesIfNeeded();
   const { page, limit, skip } = getPagination(query);
   const filter = {};
 
   if (query.memberId) {
     assertObjectId(query.memberId, 'member');
-    filter.member = query.memberId;
+    filter.member = new mongoose.Types.ObjectId(query.memberId);
   }
   if (query.savingsType) filter.savingsType = query.savingsType;
   if (query.status) filter.status = query.status;
@@ -1685,18 +1692,19 @@ export async function listDues(query = {}) {
     filter.dueNo = new RegExp(escapeRegex(query.search.trim()), 'i');
   }
 
-  const [items, total] = await Promise.all([
-    SavingsDue.find(filter)
-      .sort({ dueDate: 1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('member', 'code fullName phone')
-      .populate('payment', 'paymentNo status receiptNo')
-      .populate('createdBy', 'name'),
-    SavingsDue.countDocuments(filter),
-  ]);
-
-  return { items, meta: paginationMeta(total, page, limit) };
+  return listWithDeletedRoots({
+    model: SavingsDue,
+    match: filter,
+    sort: { dueDate: 1, createdAt: -1 },
+    query,
+    actor,
+    populate: [
+      { path: 'member', select: 'code fullName phone' },
+      { path: 'payment', select: 'paymentNo status receiptNo' },
+      { path: 'createdBy', select: 'name' },
+      { path: 'deletedBy', select: 'name role' },
+    ],
+  });
 }
 
 export async function getDueById(id) {
@@ -1709,13 +1717,13 @@ export async function getDueById(id) {
   return due;
 }
 
-export async function listTransactions(query = {}) {
+export async function listTransactions(query = {}, actor = null) {
   const { page, limit, skip } = getPagination(query);
   const filter = {};
 
   if (query.memberId) {
     assertObjectId(query.memberId, 'member');
-    filter.member = query.memberId;
+    filter.member = new mongoose.Types.ObjectId(query.memberId);
   }
   if (query.status) filter.status = query.status;
   if (query.type) filter.type = query.type;
@@ -1733,20 +1741,21 @@ export async function listTransactions(query = {}) {
     }
   }
 
-  const [items, total] = await Promise.all([
-    SavingsTransaction.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('member', 'code fullName phone')
-      .populate('account', 'accountNo type')
-      .populate('savingsDue', 'dueNo period')
-      .populate('createdBy', 'name')
-      .populate('postedBy', 'name'),
-    SavingsTransaction.countDocuments(filter),
-  ]);
-
-  return { items, meta: paginationMeta(total, page, limit) };
+  return listWithDeletedRoots({
+    model: SavingsTransaction,
+    match: filter,
+    sort: { createdAt: -1 },
+    query,
+    actor,
+    populate: [
+      { path: 'member', select: 'code fullName phone' },
+      { path: 'account', select: 'accountNo type' },
+      { path: 'savingsDue', select: 'dueNo period' },
+      { path: 'createdBy', select: 'name' },
+      { path: 'postedBy', select: 'name' },
+      { path: 'deletedBy', select: 'name role' },
+    ],
+  });
 }
 
 export async function getTransactionById(id) {

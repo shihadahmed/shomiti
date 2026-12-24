@@ -2,6 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import Member from '../models/Member.js';
 import SavingsSettings from '../models/SavingsSettings.js';
+import { isSuperAdmin } from '../utils/recordRoles.js';
 import {
   getMemberAccounts,
   getActiveAccounts,
@@ -39,7 +40,9 @@ export const getMyAccounts = asyncHandler(async (req, res) => {
     });
   }
 
-  const accounts = await getMemberAccounts(memberId, req.user, req);
+  const accounts = await getMemberAccounts(memberId, req.user, req, {
+    includeDeletedRoots: isSuperAdmin(req.user),
+  });
   const activeAccounts = await getActiveAccounts(memberId);
 
   res.json({
@@ -99,6 +102,7 @@ export const listApplications = asyncHandler(async (req, res) => {
     page: Number(page),
     limit: Number(limit),
     search,
+    actor: req.user,
   });
 
   res.json({
@@ -113,7 +117,7 @@ export const listApplications = asyncHandler(async (req, res) => {
  */
 export const getApplication = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const application = await getApplicationById(id);
+  const application = await getApplicationById(id, req.user);
 
   if (!application) {
     throw ApiError.notFound('Application not found.', 'APPLICATION_NOT_FOUND');

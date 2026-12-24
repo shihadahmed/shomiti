@@ -4,7 +4,7 @@ import * as savingsService from '../services/savings.service.js';
 
 /** GET /api/members — searchable, paginated member registry. */
 export const listMembers = asyncHandler(async (req, res) => {
-  const result = await memberService.listMembers(req.query);
+  const result = await memberService.listMembers(req.query, req.user);
   res.json({ success: true, data: result });
 });
 
@@ -16,7 +16,7 @@ export const memberOptions = asyncHandler(async (req, res) => {
 
 /** GET /api/members/:id — profile, accounts and recent transactions. */
 export const getMember = asyncHandler(async (req, res) => {
-  const result = await memberService.getMemberById(req.params.id);
+  const result = await memberService.getMemberById(req.params.id, req.user);
   res.json({ success: true, data: result });
 });
 
@@ -44,13 +44,13 @@ export const deleteMember = asyncHandler(async (req, res) => {
 
 /** GET /api/members/:id/transactions */
 export const getMemberTransactions = asyncHandler(async (req, res) => {
-  const result = await memberService.getMemberTransactions(req.params.id, req.query);
+  const result = await memberService.getMemberTransactions(req.params.id, req.query, req.user);
   res.json({ success: true, data: result });
 });
 
 /** GET /api/members/:id/payments — payment history for the member profile. */
 export const getMemberPayments = asyncHandler(async (req, res) => {
-  const result = await savingsService.listMemberPayments(req.params.id, req.query);
+  const result = await savingsService.listMemberPayments(req.params.id, req.query, req.user);
   res.json({ success: true, data: result });
 });
 

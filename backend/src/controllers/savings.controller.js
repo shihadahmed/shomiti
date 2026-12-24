@@ -16,7 +16,7 @@ export const listDues = asyncHandler(async (req, res) => {
   await savingsService.refreshOverdueDuesIfNeeded();
   // Clean up obsolete unpaid monthly dues (no pending payments)
   await removeObsoleteMonthlyDues();
-  const result = await savingsService.listDues(req.query);
+  const result = await savingsService.listDues(req.query, req.user);
   res.json({ success: true, data: result });
 });
 
@@ -30,11 +30,10 @@ export const myDues = asyncHandler(async (req, res) => {
   // Ensure current period dues exist and refresh overdue status
   await savingsService.ensureCurrentPeriodDues(req.user, req);
   await savingsService.refreshOverdueDuesIfNeeded();
-  const result = await savingsService.listDues({
-    ...req.query,
-    memberId: String(req.user.memberId),
-    excludeUnpaidMonthly: 'true',
-  });
+  const result = await savingsService.listDues(
+    { ...req.query, memberId: String(req.user.memberId), excludeUnpaidMonthly: 'true' },
+    null,
+  );
   const monthly = await getMonthlySavingsState(String(req.user.memberId));
   return res.json({ success: true, data: { ...result, monthly } });
 });
@@ -60,6 +59,7 @@ export const myPayments = asyncHandler(async (req, res) => {
   const result = await savingsService.listMemberPayments(
     String(req.user.memberId),
     req.query,
+    null,
   );
   return res.json({ success: true, data: result });
 });
@@ -293,7 +293,7 @@ export const payMonthlySaving = asyncHandler(async (req, res) => {
 });
 
 export const listPaymentSlips = asyncHandler(async (req, res) => {
-  const result = await savingsService.listPaymentSlips(req.query);
+  const result = await savingsService.listPaymentSlips(req.query, req.user);
   res.json({ success: true, data: result });
 });
 
@@ -313,7 +313,7 @@ export const generateDues = asyncHandler(async (req, res) => {
 });
 
 export const listTransactions = asyncHandler(async (req, res) => {
-  const result = await savingsService.listTransactions(req.query);
+  const result = await savingsService.listTransactions(req.query, req.user);
   res.json({ success: true, data: result });
 });
 
@@ -333,10 +333,10 @@ export const myTransactions = asyncHandler(async (req, res) => {
       data: { items: [], meta: { total: 0, page: 1, limit: 20, pages: 0 } },
     });
   }
-  const result = await savingsService.listTransactions({
-    ...req.query,
-    memberId: String(req.user.memberId),
-  });
+  const result = await savingsService.listTransactions(
+    { ...req.query, memberId: String(req.user.memberId) },
+    null,
+  );
   return res.json({ success: true, data: result });
 });
 

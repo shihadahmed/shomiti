@@ -6,6 +6,9 @@ import SavingsAccount from '../models/SavingsAccount.js';
 import SavingsTransaction from '../models/SavingsTransaction.js';
 import ApiError from '../utils/ApiError.js';
 import { getPagination, paginationMeta } from '../utils/pagination.js';
+import { rootScopeFor, withDeleted } from '../utils/softDeleteScope.js';
+import { isSuperAdmin } from '../utils/recordRoles.js';
+import { findSortedWithDeletedRoots, listWithDeletedRoots } from './deletion/managementList.service.js';
 import { nextMemberCode, nextMemberSavingsAccountSeq, formatMemberSavingsAccountNo } from '../utils/sequence.js';
 import { writeAudit } from '../utils/audit.js';
 import { hashPassword, createSetupToken } from '../utils/password.js';
@@ -329,9 +332,10 @@ export async function createMember(payload, actor, req) {
   };
 }
 
-export async function listMembers(query) {
+export async function listMembers(query, actor = null) {
   const { page, limit, skip } = getPagination(query);
   const match = {};
+  const options = rootScopeFor(actor);
 
   if (query.status) match.status = query.status;
   if (query.search?.trim()) {
@@ -362,68 +366,89 @@ export async function listMembers(query) {
     sort._id = 1;
   }
 
-  const [facet] = await Member.aggregate([
-    { $match: match },
-    { $sort: sort },
-    {
-      $facet: {
-        rows: [
-          { $skip: skip },
-          { $limit: limit },
-          {
-            $lookup: {
-              from: 'savingsaccounts',
-              localField: '_id',
-              foreignField: 'member',
-              as: 'savingsAccounts',
-            },
-          },
-          {
-            $lookup: {
-              from: 'users',
-              localField: 'userId',
-              foreignField: '_id',
-              as: 'linkedUser',
-            },
-          },
-          {
-            $unwind: {
-              path: '$linkedUser',
-              preserveNullAndEmptyArrays: true,
-            },
-          },
-          {
-            $addFields: {
-              savingsBalancePaisa: { $sum: '$savingsAccounts.balancePaisa' },
-              accountCount: { $size: '$savingsAccounts' },
-              user: {
-                $cond: [
-                  { $ifNull: ['$linkedUser._id', false] },
-                  {
-                    _id: '$linkedUser._id',
-                    role: '$linkedUser.role',
-                    isActive: '$linkedUser.isActive',
-                    status: '$linkedUser.status',
-                    lastLoginAt: '$linkedUser.lastLoginAt',
-                    mustChangePassword: '$linkedUser.mustChangePassword',
-                  },
-                  null,
+  const [facet] = await Member.aggregate(
+    [
+      { $match: match },
+      {
+        $addFields: {
+          __deletedRank: { $cond: [{ $eq: ['$deletedAt', null] }, 0, 1] },
+        },
+      },
+      { $sort: { __deletedRank: 1, ...sort } },
+      {
+        $facet: {
+          rows: [
+            { $skip: skip },
+            { $limit: limit },
+            {
+              $lookup: {
+                from: 'savingsaccounts',
+                let: { memberId: '$_id' },
+                pipeline: [
+                  { $match: { $expr: { $eq: ['$member', '$$memberId'] }, deletedAt: null } },
                 ],
+                as: 'savingsAccounts',
               },
             },
-          },
-          { $project: { savingsAccounts: 0, linkedUser: 0 } },
-        ],
-        total: [{ $count: 'count' }],
+            {
+              $lookup: {
+                from: 'users',
+                localField: 'userId',
+                foreignField: '_id',
+                as: 'linkedUser',
+              },
+            },
+            {
+              $unwind: {
+                path: '$linkedUser',
+                preserveNullAndEmptyArrays: true,
+              },
+            },
+            {
+              $addFields: {
+                savingsBalancePaisa: { $sum: '$savingsAccounts.balancePaisa' },
+                accountCount: { $size: '$savingsAccounts' },
+                user: {
+                  $cond: [
+                    { $ifNull: ['$linkedUser._id', false] },
+                    {
+                      _id: '$linkedUser._id',
+                      role: '$linkedUser.role',
+                      isActive: '$linkedUser.isActive',
+                      status: '$linkedUser.status',
+                      lastLoginAt: '$linkedUser.lastLoginAt',
+                      mustChangePassword: '$linkedUser.mustChangePassword',
+                    },
+                    null,
+                  ],
+                },
+              },
+            },
+            {
+              $project: {
+                savingsAccounts: 0,
+                linkedUser: 0,
+                __deletedRank: 0,
+              },
+            },
+          ],
+          total: [{ $count: 'count' }],
+        },
       },
-    },
-  ]);
+    ],
+    options,
+  );
 
   const rows = facet?.rows || [];
   const total = facet?.total?.[0]?.count || 0;
 
+  const populated = await Member.populate(
+    rows,
+    [{ path: 'deletedBy', select: 'name role', options }],
+  );
+
   return {
-    items: rows.map((row) => ({
+    items: populated.map((row) => ({
       ...row,
       savingsBalancePaisa: row.savingsBalancePaisa || 0,
       savingsBalance: Math.round(row.savingsBalancePaisa || 0) / 100,
@@ -433,7 +458,7 @@ export async function listMembers(query) {
   };
 }
 
-export async function getMemberById(id) {
+export async function getMemberById(id, actor = null) {
   assertObjectId(id);
   const member = await Member.findById(id);
   if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
@@ -442,19 +467,35 @@ export async function getMemberById(id) {
     member.userId
       ? User.findById(member.userId).select('role isActive status lastLoginAt mustChangePassword')
       : null,
-    SavingsAccount.find({ member: member._id }).sort({ createdAt: 1 }),
-    SavingsTransaction.find({ member: member._id })
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .populate('account', 'accountNo type')
-      .populate('postedBy', 'name'),
+    findSortedWithDeletedRoots({
+      model: SavingsAccount,
+      match: { member: member._id },
+      sort: { createdAt: 1 },
+      actor,
+      populate: ['deletedBy'],
+    }),
+    findSortedWithDeletedRoots({
+      model: SavingsTransaction,
+      match: { member: member._id },
+      sort: { createdAt: -1 },
+      actor,
+      limit: 20,
+      populate: [
+        { path: 'account', select: 'accountNo type' },
+        { path: 'savingsDue', select: 'dueNo period' },
+        { path: 'postedBy', select: 'name' },
+        { path: 'deletedBy', select: 'name role' },
+      ],
+    }),
   ]);
+
+  const activeAccounts = accounts.filter((account) => account.deletedAt == null);
 
   return {
     member: {
       ...member.toJSON(),
-      savingsBalancePaisa: accounts.reduce((sum, account) => sum + (account.balancePaisa || 0), 0),
-      savingsBalance: accounts.reduce((sum, account) => sum + (account.balancePaisa || 0), 0) / 100,
+      savingsBalancePaisa: activeAccounts.reduce((sum, account) => sum + (account.balancePaisa || 0), 0),
+      savingsBalance: activeAccounts.reduce((sum, account) => sum + (account.balancePaisa || 0), 0) / 100,
     },
     user: userSummary(user),
     accounts,
@@ -605,25 +646,28 @@ export async function deactivateMember(id, actor, req) {
   return member;
 }
 
-export async function getMemberTransactions(id, query = {}) {
+export async function getMemberTransactions(id, query = {}, actor = null) {
   assertObjectId(id);
-  const { page, limit, skip } = getPagination(query);
-  const filter = { member: id };
+  const parent = await Member.findById(id).select('_id');
+  if (!parent) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
+
+  const filter = { member: new mongoose.Types.ObjectId(id) };
   if (query.status) filter.status = query.status;
   if (query.type) filter.type = query.type;
 
-  const [items, total] = await Promise.all([
-    SavingsTransaction.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('account', 'accountNo type')
-      .populate('savingsDue', 'dueNo period')
-      .populate('postedBy', 'name'),
-    SavingsTransaction.countDocuments(filter),
-  ]);
-
-  return { items, meta: paginationMeta(total, page, limit) };
+  return listWithDeletedRoots({
+    model: SavingsTransaction,
+    match: filter,
+    sort: { createdAt: -1 },
+    query,
+    actor,
+    populate: [
+      { path: 'account', select: 'accountNo type' },
+      { path: 'savingsDue', select: 'dueNo period' },
+      { path: 'postedBy', select: 'name' },
+      { path: 'deletedBy', select: 'name role' },
+    ],
+  });
 }
 
 export async function getMemberOptions(query = {}) {
