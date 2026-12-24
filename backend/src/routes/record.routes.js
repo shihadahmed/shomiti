@@ -8,5 +8,6 @@ const router = Router();
 router.use(authenticate, requireStaff);
 
 router.delete('/:entity/:id', recordController.softDelete);
+router.post('/:entity/:id/restore', recordController.restore);
 
 export default router;
