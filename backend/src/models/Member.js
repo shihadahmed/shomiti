@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MEMBER_STATUS, MEMBER_STATUS_VALUES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const addressSchema = new mongoose.Schema(
   {
@@ -104,5 +105,7 @@ memberSchema.pre('validate', async function validateNominees() {
     }
   }
 });
+
+memberSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.Member || mongoose.model('Member', memberSchema);

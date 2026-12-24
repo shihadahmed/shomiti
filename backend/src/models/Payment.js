@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { PAYMENT_METHOD_VALUES, PAYMENT_STATUS, PAYMENT_STATUS_VALUES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const paymentSchema = new mongoose.Schema(
   {
@@ -44,5 +45,7 @@ const paymentSchema = new mongoose.Schema(
 paymentSchema.virtual('amount').get(function amount() {
   return Math.round(this.amountPaisa || 0) / 100;
 });
+
+paymentSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.Payment || mongoose.model('Payment', paymentSchema);

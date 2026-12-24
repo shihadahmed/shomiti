@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { DOCUMENT_CATEGORY_VALUES, DOCUMENT_CATEGORIES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const documentSchema = new mongoose.Schema(
   {
@@ -32,5 +33,7 @@ const documentSchema = new mongoose.Schema(
 );
 
 documentSchema.index({ createdAt: -1 });
+
+documentSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.Document || mongoose.model('Document', documentSchema);

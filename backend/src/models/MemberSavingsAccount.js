@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MEMBER_SAVINGS_ACCOUNT_STATUS, MEMBER_SAVINGS_ACCOUNT_STATUS_VALUES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const memberSavingsAccountSchema = new mongoose.Schema(
   {
@@ -40,6 +41,8 @@ memberSavingsAccountSchema.virtual('periodLabelBn').get(function periodLabelBn()
   const date = new Date(Date.UTC(year, month - 1, 1));
   return date.toLocaleString('bn-BD', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 });
+
+memberSavingsAccountSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.MemberSavingsAccount
   || mongoose.model('MemberSavingsAccount', memberSavingsAccountSchema);

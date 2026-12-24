@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { NOTIFICATION_TYPE, NOTIFICATION_TYPE_VALUES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const notificationSchema = new mongoose.Schema(
   {
@@ -25,6 +26,8 @@ const notificationSchema = new mongoose.Schema(
 
 notificationSchema.index({ user: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ user: 1, createdAt: -1 });
+
+notificationSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.Notification
   || mongoose.model('Notification', notificationSchema);

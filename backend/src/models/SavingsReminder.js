@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const savingsReminderSchema = new mongoose.Schema(
   {
@@ -32,6 +33,8 @@ const savingsReminderSchema = new mongoose.Schema(
 );
 
 savingsReminderSchema.index({ member: 1, reminderDate: 1 }, { unique: true });
+
+savingsReminderSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.SavingsReminder
   || mongoose.model('SavingsReminder', savingsReminderSchema);

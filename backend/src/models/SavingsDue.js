@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { SAVINGS_TYPE_VALUES, SAVINGS_DUE_STATUS, SAVINGS_DUE_STATUS_VALUES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const savingsDueSchema = new mongoose.Schema(
   {
@@ -60,6 +61,8 @@ savingsDueSchema.virtual('totalDue').get(function totalDue() {
 savingsDueSchema.virtual('isOverdue').get(function isOverdue() {
   return this.status === SAVINGS_DUE_STATUS.DUE && new Date() > this.dueDate;
 });
+
+savingsDueSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.SavingsDue
   || mongoose.model('SavingsDue', savingsDueSchema);

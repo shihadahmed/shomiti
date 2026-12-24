@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { SAVINGS_ACCOUNT_TYPE_VALUES, SAVINGS_ACCOUNT_TYPES } from '../config/constants.js';
+import softDeletePlugin from './plugins/softDelete.js';
 
 const savingsAccountSchema = new mongoose.Schema(
   {
@@ -28,6 +29,8 @@ savingsAccountSchema.index({ member: 1, type: 1 });
 savingsAccountSchema.virtual('balance').get(function balance() {
   return Math.round(this.balancePaisa || 0) / 100;
 });
+
+savingsAccountSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.SavingsAccount
   || mongoose.model('SavingsAccount', savingsAccountSchema);

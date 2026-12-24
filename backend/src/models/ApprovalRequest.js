@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import softDeletePlugin from './plugins/softDelete.js';
 import {
   APPROVAL_ENTITY_VALUES,
   APPROVAL_STATUS,
@@ -50,6 +51,8 @@ approvalRequestSchema.virtual('amount').get(function amount() {
 approvalRequestSchema.virtual('approvalCount').get(function approvalCount() {
   return (this.approvals || []).filter((entry) => entry.decision === 'approved').length;
 });
+
+approvalRequestSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.ApprovalRequest
   || mongoose.model('ApprovalRequest', approvalRequestSchema);

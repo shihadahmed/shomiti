@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import softDeletePlugin from './plugins/softDelete.js';
 import {
   PAYMENT_METHOD_VALUES,
   TRANSACTION_STATUS,
@@ -65,6 +66,8 @@ savingsTransactionSchema.virtual('amount').get(function amount() {
 savingsTransactionSchema.virtual('balanceAfter').get(function balanceAfter() {
   return this.balanceAfterPaisa == null ? null : Math.round(this.balanceAfterPaisa) / 100;
 });
+
+savingsTransactionSchema.plugin(softDeletePlugin);
 
 export default mongoose.models.SavingsTransaction
   || mongoose.model('SavingsTransaction', savingsTransactionSchema);
