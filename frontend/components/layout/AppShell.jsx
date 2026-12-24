@@ -55,6 +55,17 @@ export function incrementNotificationsTotal() {
 
 export const KYC_BLOCKED_STATUSES = ['pending_kyc', 'under_review', 'rejected'];
 
+const SIDEBAR_COLLAPSED_KEY = 'shomiti.sidebarCollapsed';
+
+function readSidebarCollapsed() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function AppShell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -78,8 +89,16 @@ export default function AppShell({ children }) {
     getNotificationsTotal,
     () => 0,
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const closeMobileSidebar = useCallback(() => setMobileOpen(false), []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage errors (private mode, quota, etc.)
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     let active = true;
