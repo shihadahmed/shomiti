@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiPost, apiGet, apiDelete } from '@/lib/useApi';
+import { useApi, apiPost, apiGet } from '@/lib/useApi';
 import { translateApiError } from '@/lib/api';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
@@ -28,7 +28,7 @@ import {
 import { FormSection, FormActions } from '@/components/ui/form';
 import { toast } from 'react-toastify';
 import { ManualEntryModal } from '@/components/savings/ManualEntryModal';
-import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
+import RecordDeleteActions from '@/components/ui/RecordDeleteActions';
 
 const TRANSACTION_TYPES = [
   { value: '', label: 'All Types' },
@@ -190,16 +190,9 @@ export default function SavingsPage() {
     setPage(1);
   };
 
-  const handleReverseTransaction = useCallback(async (txn) => {
-    if (!window.confirm('Reverse this savings transaction and remove its linked payment records?')) return;
-    try {
-      await apiDelete(`/savings/transactions/${txn._id}`);
-      toast.success('Savings transaction reversed.');
-      reload();
-      reloadMonthly();
-    } catch (err) {
-      toast.error(err?.message || 'Failed to reverse savings transaction.');
-    }
+  const handleTransactionsChanged = useCallback(() => {
+    reload();
+    reloadMonthly?.();
   }, [reload, reloadMonthly]);
 
   const hasActiveFilters = Boolean(search || typeFilter || methodFilter || statusFilter || fromDate || toDate);
@@ -455,9 +448,13 @@ export default function SavingsPage() {
                   {transactions.map((txn) => {
                     const isCredit = txn.type === 'deposit';
                     const memberName = lang === 'bn' && txn.member?.fullNameBn ? txn.member.fullNameBn : txn.member?.fullName || '-';
+                    const isDeleted = Boolean(txn.deletedAt);
 
                     return (
-                      <tr key={txn._id} className="transition-colors hover:bg-brand-50/40">
+                      <tr
+                        key={txn._id}
+                        className={`transition-colors ${isDeleted ? 'record-row-deleted' : 'hover:bg-brand-50/40'}`}
+                      >
                         {/* Receipt */}
                         <td className="whitespace-nowrap px-5 py-3.5">
                           <span className="font-mono text-xs font-semibold text-brand-900 bg-brand-50 px-2 py-1 rounded-md border border-brand-200/50">
@@ -473,7 +470,7 @@ export default function SavingsPage() {
                         {/* Member Information */}
                         <td className="px-5 py-3.5">
                           <div className="flex flex-col">
-                            <span className="font-medium text-brand-900 line-clamp-1">{memberName}</span>
+                            <span className="whitespace-nowrap font-medium text-brand-900">{memberName}</span>
                             <span className="font-mono text-[11px] font-semibold text-brand-500">
                               #{txn.member?.code || 'N/A'}
                             </span>
@@ -513,27 +510,18 @@ export default function SavingsPage() {
                         <td className="whitespace-nowrap px-4 py-3.5 text-xs text-brand-600">
                           {txn.createdBy?.name || 'System'}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            {(hasRole('super_admin') || hasRole('treasurer')) && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="text-rose-700"
-                                onClick={() => handleReverseTransaction(txn)}
-                              >
-                                Reverse
-                              </Button>
-                            )}
-                            <PermanentDeleteButton
+                        <td
+                          className={`whitespace-nowrap px-4 py-3.5 text-right ${
+                            isDeleted ? 'record-actions-cell' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-end gap-1.5">
+                            <RecordDeleteActions
                               entity="savings-transactions"
-                              id={txn._id}
-                              label={txn.receiptNo}
+                              record={txn}
+                              label={txn.receiptNo || txn.txnNo}
                               recordType="Savings Transaction"
-                              onDeleted={() => {
-                                reload();
-                                reloadMonthly?.();
-                              }}
+                              onChanged={handleTransactionsChanged}
                             />
                           </div>
                         </td>
