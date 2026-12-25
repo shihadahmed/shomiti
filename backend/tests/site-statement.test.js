@@ -21,6 +21,12 @@ import { hashPassword } from '../src/utils/password.js';
 let mongoServer;
 const tokens = {};
 
+async function memberByCode(code) {
+  const member = await Member.findOne({ code }).lean();
+  assert.ok(member, `expected test fixture member ${code} to exist`);
+  return member;
+}
+
 const withAuth = (req, token) => req
   .set('Authorization', `Bearer ${token}`)
   .set('X-Requested-With', 'XMLHttpRequest');
@@ -521,6 +527,8 @@ describe('site statement validation', () => {
     ['from=2026-02-30&to=2026-03-01&format=csv', 'INVALID_DATE_RANGE'],
     ['from=2026-03-01&to=2026-02-01&format=csv', 'INVALID_DATE_RANGE'],
     ['year=2026&format=xlsx', 'UNSUPPORTED_FORMAT'],
+    ['year=2026&format=csv&subject=budget', 'INVALID_SUBJECT'],
+    ['year=2026&format=csv&memberId=not-an-id', 'INVALID_MEMBER_ID'],
   ];
 
   for (const [query, expectedCode] of cases) {
@@ -533,6 +541,37 @@ describe('site statement validation', () => {
       assert.equal(res.body.error.code, expectedCode);
     });
   }
+
+  test('returns MEMBER_NOT_FOUND for a missing member id', async () => {
+    const res = await withAuth(
+      request(app).get('/api/reports/site-statement/export?year=2026&format=csv&memberId=000000000000000000000000'),
+      tokens.superAdmin,
+    );
+    assert.equal(res.status, 404, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'MEMBER_NOT_FOUND');
+  });
+
+  test('returns MEMBER_NOT_FOUND for a soft-deleted member id', async () => {
+    const deletedMember = await Member.create({
+      code: 'SNN-SA-DELETED',
+      fullName: 'Deleted Statement Member',
+      nid: '90000000000000099',
+      phone: '01911111199',
+      status: 'active',
+    });
+    const deleted = await withAuth(
+      request(app).delete(`/api/records/members/${deletedMember._id}`),
+      tokens.adminTitleCase,
+    );
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+
+    const res = await withAuth(
+      request(app).get(`/api/reports/site-statement/export?year=2026&format=csv&memberId=${deletedMember._id}`),
+      tokens.superAdmin,
+    );
+    assert.equal(res.status, 404, JSON.stringify(res.body));
+    assert.equal(res.body.error.code, 'MEMBER_NOT_FOUND');
+  });
 });
 
 describe('site statement export content', () => {
@@ -710,5 +749,279 @@ describe('site statement export content', () => {
     assert.equal(res.status, 200);
     assert.match(res.headers['content-type'], /application\/pdf/);
     assert.equal(res.body.subarray(0, 4).toString(), '%PDF');
+  });
+
+  test('savings-only CSV exports only savings totals and transactions', async () => {
+    const res = await getExport(tokens.superAdmin, 'year=2026&format=csv&subject=savings');
+    assert.equal(res.status, 200, res.text || '');
+    assert.match(
+      res.headers['content-disposition'],
+      /attachment; filename="site-statement-savings-2026-01-01-to-2026-12-31\.csv"/,
+    );
+
+    const csv = res.body.toString('utf8');
+    for (const expected of [
+      'Savings Statement',
+      'Subject,Savings',
+      'Member,All Members',
+      'Savings Credit (BDT),1700.00',
+      'Savings Debit (BDT),250.00',
+      'Savings Net (BDT),1450.00',
+      'Savings Posted Count,4',
+      'Savings Transactions',
+      'TXN-SA-START',
+    ]) {
+      assert.ok(csv.includes(expected), `expected savings CSV to include "${expected}"`);
+    }
+    for (const excluded of [
+      'Dues Billed (BDT)',
+      'Dues Paid (BDT)',
+      'Dues Outstanding (BDT)',
+      'Approved Expenses (BDT)',
+      'Pending Expenses (BDT)',
+      'Confirmed Payments (BDT)',
+      'Net Period Position (BDT)',
+      'Savings Dues',
+      'Expenses',
+      'Payments',
+      'DUE-SA-PAID',
+      'EXP-SA-APPROVED',
+      'PAY-SA-CONFIRMED',
+    ]) {
+      assert.ok(!csv.includes(excluded), `expected savings CSV to exclude "${excluded}"`);
+    }
+  });
+
+  test('dues, expenses and payments subjects each export only their own section and totals', async () => {
+    const expectations = [
+      {
+        subject: 'dues',
+        title: 'Dues Statement',
+        included: [
+          'Dues Billed (BDT),2000.00',
+          'Dues Paid (BDT),1000.00',
+          'Dues Outstanding (BDT),1000.00',
+          'Savings Dues',
+          'DUE-SA-PAID',
+        ],
+        excluded: [
+          'Savings Credit (BDT)',
+          'Approved Expenses (BDT)',
+          'Confirmed Payments (BDT)',
+          'Net Period Position (BDT)',
+          'Savings Transactions',
+          'TXN-SA-START',
+          'EXP-SA-APPROVED',
+          'PAY-SA-CONFIRMED',
+        ],
+      },
+      {
+        subject: 'expenses',
+        title: 'Expenses Statement',
+        included: [
+          'Approved Expenses (BDT),500.00',
+          'Pending Expenses (BDT),150.00',
+          'Expenses',
+          'EXP-SA-APPROVED',
+        ],
+        excluded: [
+          'Savings Credit (BDT)',
+          'Dues Billed (BDT)',
+          'Confirmed Payments (BDT)',
+          'Net Period Position (BDT)',
+          'Savings Transactions',
+          'Savings Dues',
+          'Payments',
+          'TXN-SA-START',
+          'DUE-SA-PAID',
+          'PAY-SA-CONFIRMED',
+        ],
+      },
+      {
+        subject: 'payments',
+        title: 'Payments Statement',
+        included: [
+          'Confirmed Payments (BDT),1050.00',
+          'Payments',
+          'PAY-SA-CONFIRMED',
+        ],
+        excluded: [
+          'Savings Credit (BDT)',
+          'Dues Billed (BDT)',
+          'Approved Expenses (BDT)',
+          'Net Period Position (BDT)',
+          'Savings Transactions',
+          'Savings Dues',
+          'Expenses',
+          'TXN-SA-START',
+          'DUE-SA-PAID',
+          'EXP-SA-APPROVED',
+        ],
+      },
+    ];
+
+    for (const item of expectations) {
+      const res = await getExport(tokens.superAdmin, `year=2026&format=csv&subject=${item.subject}`);
+      assert.equal(res.status, 200, `${item.subject}: ${res.text || ''}`);
+      const csv = res.body.toString('utf8');
+      assert.ok(csv.includes(item.title), `${item.subject}: missing title "${item.title}"`);
+      assert.ok(csv.includes(`Subject,${item.subject[0].toUpperCase()}${item.subject.slice(1)}`), `${item.subject}: missing subject line`);
+      for (const expected of item.included) {
+        assert.ok(csv.includes(expected), `${item.subject}: expected "${expected}"`);
+      }
+      for (const excluded of item.excluded) {
+        assert.ok(!csv.includes(excluded), `${item.subject}: expected to exclude "${excluded}"`);
+      }
+    }
+  });
+
+  test('subject-specific PDF exposes only the selected summary and detail section', async () => {
+    const res = await getExport(tokens.superAdmin, 'year=2026&format=pdf&subject=payments');
+    assert.equal(res.status, 200);
+    assert.match(
+      res.headers['content-disposition'],
+      /attachment; filename="site-statement-payments-2026-01-01-to-2026-12-31\.pdf"/,
+    );
+
+    const text = extractPdfText(res.body);
+    for (const expected of [
+      'Payments Statement',
+      'Subject: Payments',
+      'Member: All Members',
+      'CONFIRMED PAYMENTS',
+      'PAYMENTS',
+      'PAY-SA-CONFIRMED',
+      'Statement Member One',
+      'Statement Member Two',
+    ]) {
+      assert.ok(text.includes(expected), `expected payments PDF to include "${expected}"`);
+    }
+    for (const excluded of [
+      'SAVINGS CREDIT',
+      'SAVINGS DEBIT',
+      'DUES BILLED',
+      'APPROVED EXPENSES',
+      'PENDING EXPENSES',
+      'NET PERIOD POSITION',
+      'SAVINGS TRANSACTIONS',
+      'SAVINGS DUES',
+      'TXN-SA-START',
+      'DUE-SA-PAID',
+      'EXP-SA-APPROVED',
+    ]) {
+      assert.ok(!text.includes(excluded), `expected payments PDF to exclude "${excluded}"`);
+    }
+  });
+
+  test('member filter limits rows and totals and excludes site-wide expenses', async () => {
+    const memberA = await memberByCode('SNN-SA01');
+    const res = await getExport(tokens.adminTitleCase, `year=2026&format=csv&memberId=${memberA._id}`);
+    assert.equal(res.status, 200, res.text || '');
+    assert.match(
+      res.headers['content-disposition'],
+      /attachment; filename="site-statement-SNN-SA01-2026-01-01-to-2026-12-31\.csv"/,
+    );
+
+    const csv = res.body.toString('utf8');
+    for (const expected of [
+      'Member,SNN-SA01 Statement Member One',
+      'Subject,All',
+      'Savings Credit (BDT),1500.00',
+      'Savings Debit (BDT),0.00',
+      'Savings Net (BDT),1500.00',
+      'Savings Posted Count,2',
+      'Dues Billed (BDT),1600.00',
+      'Dues Paid (BDT),1000.00',
+      'Dues Outstanding (BDT),600.00',
+      'Approved Expenses (BDT),0.00',
+      'Pending Expenses (BDT),0.00',
+      'Confirmed Payments (BDT),1000.00',
+      'TXN-SA-START',
+      'TXN-SA-END',
+      'DUE-SA-PAID',
+      'DUE-SA-DUE',
+      'PAY-SA-CONFIRMED',
+    ]) {
+      assert.ok(csv.includes(expected), `expected member CSV to include "${expected}"`);
+    }
+    for (const excluded of [
+      'TXN-SA-WITHDRAW',
+      'TXN-SA-CREATED',
+      'DUE-SA-OVERDUE',
+      'EXP-SA-APPROVED',
+      'EXP-SA-PENDING',
+      'EXP-SA-CREATED',
+      'PAY-SA-CREATED',
+      'Statement Member Two',
+      'Net Period Position (BDT)',
+    ]) {
+      assert.ok(!csv.includes(excluded), `expected member CSV to exclude "${excluded}"`);
+    }
+  });
+
+  test('member and subject filters combine in PDF and filename', async () => {
+    const memberB = await memberByCode('SNN-SA02');
+    const res = await getExport(tokens.superAdmin, `year=2026&subject=dues&format=pdf&memberId=${memberB._id}`);
+    assert.equal(res.status, 200);
+    assert.match(
+      res.headers['content-disposition'],
+      /attachment; filename="site-statement-dues-SNN-SA02-2026-01-01-to-2026-12-31\.pdf"/,
+    );
+
+    const text = extractPdfText(res.body);
+    for (const expected of [
+      'Member Dues Statement',
+      'Member: SNN-SA02 Statement Member Two',
+      'Subject: Dues',
+      'Site-wide expenses are not attributed to individual members and are excluded from member-filtered statements.',
+      'DUES BILLED',
+      'DUES PAID',
+      'DUES OUTSTANDING',
+      'SAVINGS DUES',
+      'DUE-SA-OVERDUE',
+      'Statement Member Two',
+    ]) {
+      assert.ok(text.includes(expected), `expected member dues PDF to include "${expected}"`);
+    }
+    for (const excluded of [
+      'SAVINGS CREDIT',
+      'SAVINGS TRANSACTIONS',
+      'APPROVED EXPENSES',
+      'EXPENSES',
+      'PAYMENTS',
+      'NET PERIOD POSITION',
+      'DUE-SA-PAID',
+      'DUE-SA-DUE',
+      'TXN-SA-START',
+      'EXP-SA-APPROVED',
+      'PAY-SA-CONFIRMED',
+      'Statement Member One',
+    ]) {
+      assert.ok(!text.includes(excluded), `expected member dues PDF to exclude "${excluded}"`);
+    }
+  });
+
+  test('all-members payments CSV lists each member name beside their rows', async () => {
+    const res = await getExport(tokens.superAdmin, 'year=2026&format=csv&subject=payments');
+    assert.equal(res.status, 200, res.text || '');
+    const csv = res.body.toString('utf8');
+
+    assert.ok(csv.includes('PAY-SA-CONFIRMED,RCP-SA-PAY1,SNN-SA01,Statement Member One,bkash,BK-SA-1,1000.00,confirmed'));
+    assert.ok(csv.includes('PAY-SA-CREATED,,SNN-SA02,Statement Member Two,bank_transfer,,50.00,confirmed'));
+  });
+
+  test('member-filtered expenses export contains no site-wide expense rows and explains why', async () => {
+    const memberA = await memberByCode('SNN-SA01');
+    const res = await getExport(tokens.superAdmin, `year=2026&format=csv&subject=expenses&memberId=${memberA._id}`);
+    assert.equal(res.status, 200, res.text || '');
+    const csv = res.body.toString('utf8');
+
+    assert.ok(csv.includes('Subject,Expenses'));
+    assert.ok(csv.includes('Member,SNN-SA01 Statement Member One'));
+    assert.ok(csv.includes('Expenses are site-wide and excluded from member-filtered statements.'));
+    assert.ok(csv.includes('Approved Expenses (BDT),0.00'));
+    for (const excluded of ['EXP-SA-APPROVED', 'EXP-SA-PENDING', 'EXP-SA-CREATED']) {
+      assert.ok(!csv.includes(excluded), `expected member expenses CSV to exclude "${excluded}"`);
+    }
   });
 });
