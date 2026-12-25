@@ -141,15 +141,17 @@ function drawTable(doc, columns, rows, options = {}) {
   const tableWidth = 495;
   const rowHeight = options.rowHeight || 22;
   const headerHeight = 24;
-  const cellPadding = 5;
+  const cellPadding = options.cellPadding ?? 5;
+  const fontSize = options.fontSize || 8;
+  const headerFontSize = options.headerFontSize || 7.5;
 
   const drawHead = () => {
     const y = doc.y;
     doc.rect(startX, y, tableWidth, headerHeight).fill(SURFACE);
-    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(7.5);
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(headerFontSize);
     let x = startX + cellPadding;
     columns.forEach((column) => {
-      doc.text(column.label, x, y + 8, {
+      doc.text(column.label, x, y + (headerHeight - headerFontSize) / 2, {
         width: column.width - cellPadding * 2,
         align: column.align || 'left',
         lineBreak: false,
@@ -172,11 +174,11 @@ function drawTable(doc, columns, rows, options = {}) {
       doc.rect(startX, y, tableWidth, rowHeight).fill('#f9fafb');
     }
 
-    doc.fillColor(INK).font('Helvetica').fontSize(8);
+    doc.fillColor(INK).font('Helvetica').fontSize(fontSize);
     let x = startX + cellPadding;
     columns.forEach((column) => {
       const value = String(row[column.key] ?? '-');
-      doc.text(value, x, y + (rowHeight - 8) / 2, {
+      doc.text(value, x, y + (rowHeight - fontSize) / 2, {
         width: column.width - cellPadding * 2,
         align: column.align || 'left',
         lineBreak: false,
@@ -579,8 +581,299 @@ export async function buildExpenseVoucherPdf(expense) {
   return done;
 }
 
+function formatDateOnly(value) {
+  if (!value) return '-';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return formatDate(new Date(`${value}T12:00:00+06:00`));
+  }
+  return formatDate(value);
+}
+
+function rowDateLabel(row) {
+  if (row?.date) {
+    const formatted = formatDate(row.date);
+    if (formatted !== '-') return formatted;
+  }
+  return row?.dateText || '-';
+}
+
+function ensureSiteStatementSpace(doc, neededHeight) {
+  if (doc.y + neededHeight > doc.page.height - 80) {
+    doc.addPage();
+  }
+}
+
+function drawSiteStatementHeader(doc, statement) {
+  const margin = 50;
+  const contentWidth = 495;
+  let y = margin;
+  const hasLogo = fs.existsSync(LOGO_PATH);
+
+  if (hasLogo) {
+    doc.image(LOGO_PATH, margin, y, { fit: [44, 44] });
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(15).text(SOCIETY_NAME, margin + 54, y + 5, { width: contentWidth - 54 });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(SOCIETY_ADDRESS, margin + 54, y + 25, { width: contentWidth - 54 });
+    y += 52;
+  } else {
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(18).text(SOCIETY_NAME, margin, y, { width: contentWidth, align: 'center' });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(9).text(SOCIETY_ADDRESS, margin, y + 23, { width: contentWidth, align: 'center' });
+    y += 44;
+  }
+
+  doc.strokeColor(BRAND).lineWidth(2).moveTo(margin, y).lineTo(margin + contentWidth, y).stroke();
+  y += 14;
+
+  const period = statement.period || {};
+  const fromLabel = formatDateOnly(period.from);
+  const toLabel = formatDateOnly(period.to);
+  const periodLabel = period.mode === 'year' && period.year
+    ? `Year ${period.year} (${fromLabel} to ${toLabel})`
+    : `${fromLabel} to ${toLabel}`;
+
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(15).text('Full-Site Financial Statement', margin, y, { width: contentWidth });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Period: ${periodLabel}`, margin, y + 20, { width: contentWidth });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Whole-site savings, dues, expenses and payments', margin, y + 34, { width: contentWidth });
+  doc.y = y + 52;
+}
+
+function drawSiteStatementSummary(doc, summary) {
+  const margin = 50;
+  const contentWidth = 495;
+  const gap = 10;
+  const boxWidth = (contentWidth - gap * 2) / 3;
+  const boxHeight = 42;
+
+  let y = doc.y;
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('SUMMARY', margin, y, { lineBreak: false });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
+  y += 14;
+
+  const boxes = [
+    ['Savings Credit', summary.savings.creditPaisa, '#047857'],
+    ['Savings Debit', summary.savings.debitPaisa, '#b91c1c'],
+    ['Savings Net', summary.savings.netPaisa, BRAND],
+    ['Dues Billed', summary.dues.billedPaisa, BRAND],
+    ['Dues Paid', summary.dues.paidPaisa, '#047857'],
+    ['Dues Outstanding', summary.dues.outstandingPaisa, '#b45309'],
+    ['Approved Expenses', summary.expenses.approvedPaisa, '#b91c1c'],
+    ['Pending Expenses', summary.expenses.pendingPaisa, '#b45309'],
+    ['Confirmed Payments', summary.payments.confirmedPaisa, BRAND],
+  ];
+
+  boxes.forEach(([label, value, color], index) => {
+    const column = index % 3;
+    const row = Math.floor(index / 3);
+    const x = margin + column * (boxWidth + gap);
+    const boxY = y + row * (boxHeight + gap);
+    doc.roundedRect(x, boxY, boxWidth, boxHeight, 5).fillAndStroke(SURFACE, '#99f6e4');
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(6.5).text(label.toUpperCase(), x + 8, boxY + 8, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
+    doc.fillColor(color).font('Helvetica-Bold').fontSize(9.5).text(money(value), x + 8, boxY + 21, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
+  });
+
+  y += 3 * (boxHeight + gap) + 2;
+
+  doc.roundedRect(margin, y, contentWidth, 34, 5).fillAndStroke('#ecfdf5', BRAND);
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8).text('NET PERIOD POSITION (SAVINGS NET - APPROVED EXPENSES)', margin + 10, y + 12, { width: contentWidth - 190, lineBreak: false, ellipsis: true });
+  doc.fillColor(summary.netPeriodPaisa >= 0 ? '#047857' : '#b91c1c').font('Helvetica-Bold').fontSize(11).text(money(summary.netPeriodPaisa), margin + contentWidth - 170, y + 10, { width: 160, align: 'right', lineBreak: false });
+
+  doc.y = y + 34 + 16;
+}
+
+function drawSiteStatementSection(doc, title, columns, rows) {
+  ensureSiteStatementSpace(doc, 70);
+  const y = doc.y;
+  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text(`${title} (${rows.length})`, 50, y, { lineBreak: false });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', 50, y, { width: 495, align: 'right', lineBreak: false });
+  doc.y = y + 14;
+
+  if (!rows.length) {
+    doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text('No records in this period.', 50, doc.y + 2, { width: 495 });
+    doc.y += 20;
+    return;
+  }
+
+  drawTable(doc, columns, rows, {
+    rowHeight: 22,
+    fontSize: 7,
+    headerFontSize: 7,
+    cellPadding: 3,
+  });
+  doc.y += 10;
+}
+
+function drawSiteStatementFooters(doc) {
+  const range = doc.bufferedPageRange();
+  const totalPages = range.count;
+  const generatedDate = formatDate(new Date());
+
+  for (let index = 0; index < totalPages; index += 1) {
+    doc.switchToPage(range.start + index);
+    const previousBottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    const y = doc.page.height - 44;
+
+    doc.strokeColor(LINE).lineWidth(0.5).moveTo(50, y).lineTo(545, y).stroke();
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7);
+    doc.text(`Generated on ${generatedDate}`, 50, y + 6, { width: 200, align: 'left', lineBreak: false });
+    doc.text(`Page ${index + 1} of ${totalPages}`, 345, y + 6, { width: 200, align: 'right', lineBreak: false });
+    doc.page.margins.bottom = previousBottomMargin;
+  }
+}
+
+export async function buildSiteStatementPdf(statement = {}) {
+  const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
+  const done = collectPdf(doc);
+
+  const summaryInput = statement.summary || {};
+  const savingsInput = summaryInput.savings || {};
+  const duesInput = summaryInput.dues || {};
+  const expensesInput = summaryInput.expenses || {};
+  const paymentsInput = summaryInput.payments || {};
+  const savingsCredit = Number(savingsInput.creditPaisa || 0);
+  const savingsDebit = Number(savingsInput.debitPaisa || 0);
+  const approvedExpenses = Number(expensesInput.approvedPaisa || 0);
+  const summary = {
+    savings: {
+      ...savingsInput,
+      creditPaisa: savingsCredit,
+      debitPaisa: savingsDebit,
+      netPaisa: Number(savingsInput.netPaisa ?? (savingsCredit - savingsDebit)),
+    },
+    dues: {
+      ...duesInput,
+      billedPaisa: Number(duesInput.billedPaisa || 0),
+      paidPaisa: Number(duesInput.paidPaisa || 0),
+    },
+    expenses: {
+      ...expensesInput,
+      approvedPaisa: approvedExpenses,
+      pendingPaisa: Number(expensesInput.pendingPaisa || 0),
+    },
+    payments: {
+      ...paymentsInput,
+      confirmedPaisa: Number(paymentsInput.confirmedPaisa || 0),
+    },
+    netPeriodPaisa: Number(summaryInput.netPeriodPaisa ?? (savingsCredit - savingsDebit - approvedExpenses)),
+  };
+  summary.dues.outstandingPaisa = Number(
+    duesInput.outstandingPaisa
+      ?? (summary.dues.billedPaisa - summary.dues.paidPaisa),
+  );
+
+  const savingsTransactions = statement.savingsTransactions || [];
+  const dues = statement.dues || [];
+  const expenses = statement.expenses || [];
+  const payments = statement.payments || [];
+
+  drawSiteStatementHeader(doc, statement);
+  drawSiteStatementSummary(doc, summary);
+
+  drawSiteStatementSection(
+    doc,
+    'SAVINGS TRANSACTIONS',
+    [
+      { key: 'date', label: 'DATE', width: 46 },
+      { key: 'txnNo', label: 'TXN NO', width: 74 },
+      { key: 'member', label: 'MEMBER', width: 118 },
+      { key: 'type', label: 'TYPE', width: 41 },
+      { key: 'method', label: 'METHOD', width: 50 },
+      { key: 'amount', label: 'AMOUNT', width: 44, align: 'right' },
+      { key: 'status', label: 'STATUS', width: 64 },
+      { key: 'receiptNo', label: 'RECEIPT NO', width: 58 },
+    ],
+    savingsTransactions.map((row) => ({
+      date: rowDateLabel(row),
+      txnNo: row.txnNo || '-',
+      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+      type: row.typeLabel || row.type || '-',
+      method: row.methodLabel || row.method || '-',
+      amount: amount(row.amountPaisa),
+      status: row.statusLabel || row.status || '-',
+      receiptNo: row.receiptNo || '-',
+    })),
+  );
+
+  drawSiteStatementSection(
+    doc,
+    'SAVINGS DUES',
+    [
+      { key: 'date', label: 'DATE', width: 48 },
+      { key: 'dueNo', label: 'DUE NO', width: 82 },
+      { key: 'member', label: 'MEMBER', width: 134 },
+      { key: 'type', label: 'TYPE', width: 42 },
+      { key: 'period', label: 'PERIOD', width: 36 },
+      { key: 'total', label: 'TOTAL', width: 50, align: 'right' },
+      { key: 'status', label: 'STATUS', width: 50 },
+      { key: 'paidAt', label: 'PAID ON', width: 53 },
+    ],
+    dues.map((row) => ({
+      date: rowDateLabel(row),
+      dueNo: row.dueNo || '-',
+      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+      type: row.savingsTypeLabel || row.savingsType || '-',
+      period: row.period || '-',
+      total: amount(row.totalDuePaisa),
+      status: row.statusLabel || row.status || '-',
+      paidAt: row.paidAt ? formatDate(row.paidAt) : (row.paidAtText || '-'),
+    })),
+  );
+
+  drawSiteStatementSection(
+    doc,
+    'EXPENSES',
+    [
+      { key: 'date', label: 'DATE', width: 46 },
+      { key: 'expenseNo', label: 'EXPENSE NO', width: 78 },
+      { key: 'title', label: 'TITLE', width: 126 },
+      { key: 'category', label: 'CATEGORY', width: 63 },
+      { key: 'payee', label: 'PAYEE', width: 59 },
+      { key: 'amount', label: 'AMOUNT', width: 57, align: 'right' },
+      { key: 'status', label: 'STATUS', width: 66 },
+    ],
+    expenses.map((row) => ({
+      date: rowDateLabel(row),
+      expenseNo: row.expenseNo || '-',
+      title: row.title || '-',
+      category: row.category || '-',
+      payee: row.payee || '-',
+      amount: amount(row.amountPaisa),
+      status: row.statusLabel || row.status || '-',
+    })),
+  );
+
+  drawSiteStatementSection(
+    doc,
+    'PAYMENTS',
+    [
+      { key: 'date', label: 'DATE', width: 48 },
+      { key: 'paymentNo', label: 'PAYMENT NO', width: 76 },
+      { key: 'receiptNo', label: 'RECEIPT NO', width: 56 },
+      { key: 'member', label: 'MEMBER', width: 118 },
+      { key: 'method', label: 'METHOD', width: 50 },
+      { key: 'providerRef', label: 'REF', width: 50 },
+      { key: 'amount', label: 'AMOUNT', width: 48, align: 'right' },
+      { key: 'status', label: 'STATUS', width: 49 },
+    ],
+    payments.map((row) => ({
+      date: rowDateLabel(row),
+      paymentNo: row.paymentNo || '-',
+      receiptNo: row.receiptNo || '-',
+      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+      method: row.methodLabel || row.method || '-',
+      providerRef: row.providerRef || '-',
+      amount: amount(row.amountPaisa),
+      status: row.statusLabel || row.status || '-',
+    })),
+  );
+
+  drawSiteStatementFooters(doc);
+  doc.end();
+  return done;
+}
+
 export default {
   buildPaymentReceiptPdf,
   buildMemberStatementPdf,
   buildExpenseVoucherPdf,
+  buildSiteStatementPdf,
 };
