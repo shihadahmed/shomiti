@@ -597,6 +597,54 @@ function rowDateLabel(row) {
   return row?.dateText || '-';
 }
 
+const SITE_STATEMENT_SECTION_ORDER = ['savings', 'dues', 'expenses', 'payments'];
+const SITE_STATEMENT_SUBJECT_LABELS = {
+  all: 'All',
+  savings: 'Savings',
+  dues: 'Dues',
+  expenses: 'Expenses',
+  payments: 'Payments',
+};
+
+function resolveSiteStatementSubject(statement) {
+  const normalized = String(statement?.subject || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(SITE_STATEMENT_SUBJECT_LABELS, normalized)) {
+    return normalized;
+  }
+  if (
+    Array.isArray(statement?.sections)
+    && statement.sections.length === 1
+    && SITE_STATEMENT_SECTION_ORDER.includes(statement.sections[0])
+  ) {
+    return statement.sections[0];
+  }
+  return 'all';
+}
+
+function resolveSiteStatementSections(statement) {
+  const subject = resolveSiteStatementSubject(statement);
+  const requested = Array.isArray(statement?.sections) && statement.sections.length
+    ? statement.sections
+    : (subject === 'all' ? SITE_STATEMENT_SECTION_ORDER : [subject]);
+  return SITE_STATEMENT_SECTION_ORDER.filter((section) => requested.includes(section));
+}
+
+function siteStatementMemberLabel(member) {
+  if (!member) return 'All Members';
+  if (typeof member === 'string') return member;
+  return member.display
+    || [member.code, member.name || member.fullName].filter(Boolean).join(' ')
+    || 'Member';
+}
+
+function siteStatementTitle(statement, subject) {
+  const label = SITE_STATEMENT_SUBJECT_LABELS[subject] || 'All';
+  if (subject === 'all') {
+    return statement?.member ? 'Member Financial Statement' : 'Full-Site Financial Statement';
+  }
+  return `${statement?.member ? 'Member ' : ''}${label} Statement`;
+}
+
 function ensureSiteStatementSpace(doc, neededHeight) {
   if (doc.y + neededHeight > doc.page.height - 80) {
     doc.addPage();
@@ -629,54 +677,80 @@ function drawSiteStatementHeader(doc, statement) {
   const periodLabel = period.mode === 'year' && period.year
     ? `Year ${period.year} (${fromLabel} to ${toLabel})`
     : `${fromLabel} to ${toLabel}`;
+  const subject = resolveSiteStatementSubject(statement);
+  const title = siteStatementTitle(statement, subject);
 
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(15).text('Full-Site Financial Statement', margin, y, { width: contentWidth });
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(15).text(title, margin, y, { width: contentWidth });
   doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Period: ${periodLabel}`, margin, y + 20, { width: contentWidth });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Whole-site savings, dues, expenses and payments', margin, y + 34, { width: contentWidth });
-  doc.y = y + 52;
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Member: ${siteStatementMemberLabel(statement.member)}`, margin, y + 32, { width: contentWidth });
+  doc.fillColor(MUTED).font('Helvetica').fontSize(8.5).text(`Subject: ${SITE_STATEMENT_SUBJECT_LABELS[subject]}`, margin, y + 44, { width: contentWidth });
+  let headerBottom = y + 58;
+  if (statement.member) {
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text(
+      'Site-wide expenses are not attributed to individual members and are excluded from member-filtered statements.',
+      margin,
+      y + 56,
+      { width: contentWidth, lineBreak: false, ellipsis: true },
+    );
+    headerBottom = y + 72;
+  }
+  doc.y = headerBottom;
 }
 
-function drawSiteStatementSummary(doc, summary) {
+function drawSiteStatementSummary(doc, summary, sections, showNetPosition) {
   const margin = 50;
   const contentWidth = 495;
   const gap = 10;
-  const boxWidth = (contentWidth - gap * 2) / 3;
   const boxHeight = 42;
 
-  let y = doc.y;
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('SUMMARY', margin, y, { lineBreak: false });
-  doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
-  y += 14;
-
-  const boxes = [
-    ['Savings Credit', summary.savings.creditPaisa, '#047857'],
-    ['Savings Debit', summary.savings.debitPaisa, '#b91c1c'],
-    ['Savings Net', summary.savings.netPaisa, BRAND],
-    ['Dues Billed', summary.dues.billedPaisa, BRAND],
-    ['Dues Paid', summary.dues.paidPaisa, '#047857'],
-    ['Dues Outstanding', summary.dues.outstandingPaisa, '#b45309'],
-    ['Approved Expenses', summary.expenses.approvedPaisa, '#b91c1c'],
-    ['Pending Expenses', summary.expenses.pendingPaisa, '#b45309'],
-    ['Confirmed Payments', summary.payments.confirmedPaisa, BRAND],
+  const allBoxes = [
+    ['savings', 'Savings Credit', summary.savings.creditPaisa, '#047857'],
+    ['savings', 'Savings Debit', summary.savings.debitPaisa, '#b91c1c'],
+    ['savings', 'Savings Net', summary.savings.netPaisa, BRAND],
+    ['dues', 'Dues Billed', summary.dues.billedPaisa, BRAND],
+    ['dues', 'Dues Paid', summary.dues.paidPaisa, '#047857'],
+    ['dues', 'Dues Outstanding', summary.dues.outstandingPaisa, '#b45309'],
+    ['expenses', 'Approved Expenses', summary.expenses.approvedPaisa, '#b91c1c'],
+    ['expenses', 'Pending Expenses', summary.expenses.pendingPaisa, '#b45309'],
+    ['payments', 'Confirmed Payments', summary.payments.confirmedPaisa, BRAND],
   ];
+  const boxes = allBoxes
+    .filter(([section]) => sections.includes(section))
+    .map(([, label, value, color]) => [label, value, color]);
 
-  boxes.forEach(([label, value, color], index) => {
-    const column = index % 3;
-    const row = Math.floor(index / 3);
-    const x = margin + column * (boxWidth + gap);
-    const boxY = y + row * (boxHeight + gap);
-    doc.roundedRect(x, boxY, boxWidth, boxHeight, 5).fillAndStroke(SURFACE, '#99f6e4');
-    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(6.5).text(label.toUpperCase(), x + 8, boxY + 8, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
-    doc.fillColor(color).font('Helvetica-Bold').fontSize(9.5).text(money(value), x + 8, boxY + 21, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
-  });
+  if (!boxes.length && !showNetPosition) return;
 
-  y += 3 * (boxHeight + gap) + 2;
+  let y = doc.y;
+  if (boxes.length) {
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8.5).text('SUMMARY', margin, y, { lineBreak: false });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7.5).text('Amounts in BDT', margin, y, { width: contentWidth, align: 'right', lineBreak: false });
+    y += 14;
 
-  doc.roundedRect(margin, y, contentWidth, 34, 5).fillAndStroke('#ecfdf5', BRAND);
-  doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8).text('NET PERIOD POSITION (SAVINGS NET - APPROVED EXPENSES)', margin + 10, y + 12, { width: contentWidth - 190, lineBreak: false, ellipsis: true });
-  doc.fillColor(summary.netPeriodPaisa >= 0 ? '#047857' : '#b91c1c').font('Helvetica-Bold').fontSize(11).text(money(summary.netPeriodPaisa), margin + contentWidth - 170, y + 10, { width: 160, align: 'right', lineBreak: false });
+    const columns = Math.min(3, boxes.length);
+    const boxWidth = (contentWidth - gap * (columns - 1)) / columns;
+    boxes.forEach(([label, value, color], index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      const x = margin + column * (boxWidth + gap);
+      const boxY = y + row * (boxHeight + gap);
+      doc.roundedRect(x, boxY, boxWidth, boxHeight, 5).fillAndStroke(SURFACE, '#99f6e4');
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(6.5).text(label.toUpperCase(), x + 8, boxY + 8, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
+      doc.fillColor(color).font('Helvetica-Bold').fontSize(9.5).text(money(value), x + 8, boxY + 21, { width: boxWidth - 16, lineBreak: false, ellipsis: true });
+    });
 
-  doc.y = y + 34 + 16;
+    y += Math.ceil(boxes.length / columns) * (boxHeight + gap) + 2;
+  }
+
+  if (showNetPosition) {
+    doc.roundedRect(margin, y, contentWidth, 34, 5).fillAndStroke('#ecfdf5', BRAND);
+    doc.fillColor(BRAND).font('Helvetica-Bold').fontSize(8).text('NET PERIOD POSITION (SAVINGS NET - APPROVED EXPENSES)', margin + 10, y + 12, { width: contentWidth - 190, lineBreak: false, ellipsis: true });
+    doc.fillColor(summary.netPeriodPaisa >= 0 ? '#047857' : '#b91c1c').font('Helvetica-Bold').fontSize(11).text(money(summary.netPeriodPaisa), margin + contentWidth - 170, y + 10, { width: 160, align: 'right', lineBreak: false });
+    y += 34 + 16;
+  } else {
+    y += 4;
+  }
+
+  doc.y = y;
 }
 
 function drawSiteStatementSection(doc, title, columns, rows) {
@@ -765,106 +839,119 @@ export async function buildSiteStatementPdf(statement = {}) {
   const expenses = statement.expenses || [];
   const payments = statement.payments || [];
 
+  const sections = resolveSiteStatementSections(statement);
+  const showNetPosition = sections.includes('savings')
+    && sections.includes('expenses')
+    && !statement.member;
+
   drawSiteStatementHeader(doc, statement);
-  drawSiteStatementSummary(doc, summary);
+  drawSiteStatementSummary(doc, summary, sections, showNetPosition);
 
-  drawSiteStatementSection(
-    doc,
-    'SAVINGS TRANSACTIONS',
-    [
-      { key: 'date', label: 'DATE', width: 46 },
-      { key: 'txnNo', label: 'TXN NO', width: 74 },
-      { key: 'member', label: 'MEMBER', width: 118 },
-      { key: 'type', label: 'TYPE', width: 41 },
-      { key: 'method', label: 'METHOD', width: 50 },
-      { key: 'amount', label: 'AMOUNT', width: 44, align: 'right' },
-      { key: 'status', label: 'STATUS', width: 64 },
-      { key: 'receiptNo', label: 'RECEIPT NO', width: 58 },
-    ],
-    savingsTransactions.map((row) => ({
-      date: rowDateLabel(row),
-      txnNo: row.txnNo || '-',
-      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
-      type: row.typeLabel || row.type || '-',
-      method: row.methodLabel || row.method || '-',
-      amount: amount(row.amountPaisa),
-      status: row.statusLabel || row.status || '-',
-      receiptNo: row.receiptNo || '-',
-    })),
-  );
+  if (sections.includes('savings')) {
+    drawSiteStatementSection(
+      doc,
+      'SAVINGS TRANSACTIONS',
+      [
+        { key: 'date', label: 'DATE', width: 46 },
+        { key: 'txnNo', label: 'TXN NO', width: 74 },
+        { key: 'member', label: 'MEMBER', width: 118 },
+        { key: 'type', label: 'TYPE', width: 41 },
+        { key: 'method', label: 'METHOD', width: 50 },
+        { key: 'amount', label: 'AMOUNT', width: 44, align: 'right' },
+        { key: 'status', label: 'STATUS', width: 64 },
+        { key: 'receiptNo', label: 'RECEIPT NO', width: 58 },
+      ],
+      savingsTransactions.map((row) => ({
+        date: rowDateLabel(row),
+        txnNo: row.txnNo || '-',
+        member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+        type: row.typeLabel || row.type || '-',
+        method: row.methodLabel || row.method || '-',
+        amount: amount(row.amountPaisa),
+        status: row.statusLabel || row.status || '-',
+        receiptNo: row.receiptNo || '-',
+      })),
+    );
+  }
 
-  drawSiteStatementSection(
-    doc,
-    'SAVINGS DUES',
-    [
-      { key: 'date', label: 'DATE', width: 48 },
-      { key: 'dueNo', label: 'DUE NO', width: 82 },
-      { key: 'member', label: 'MEMBER', width: 134 },
-      { key: 'type', label: 'TYPE', width: 42 },
-      { key: 'period', label: 'PERIOD', width: 36 },
-      { key: 'total', label: 'TOTAL', width: 50, align: 'right' },
-      { key: 'status', label: 'STATUS', width: 50 },
-      { key: 'paidAt', label: 'PAID ON', width: 53 },
-    ],
-    dues.map((row) => ({
-      date: rowDateLabel(row),
-      dueNo: row.dueNo || '-',
-      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
-      type: row.savingsTypeLabel || row.savingsType || '-',
-      period: row.period || '-',
-      total: amount(row.totalDuePaisa),
-      status: row.statusLabel || row.status || '-',
-      paidAt: row.paidAt ? formatDate(row.paidAt) : (row.paidAtText || '-'),
-    })),
-  );
+  if (sections.includes('dues')) {
+    drawSiteStatementSection(
+      doc,
+      'SAVINGS DUES',
+      [
+        { key: 'date', label: 'DATE', width: 48 },
+        { key: 'dueNo', label: 'DUE NO', width: 82 },
+        { key: 'member', label: 'MEMBER', width: 134 },
+        { key: 'type', label: 'TYPE', width: 42 },
+        { key: 'period', label: 'PERIOD', width: 36 },
+        { key: 'total', label: 'TOTAL', width: 50, align: 'right' },
+        { key: 'status', label: 'STATUS', width: 50 },
+        { key: 'paidAt', label: 'PAID ON', width: 53 },
+      ],
+      dues.map((row) => ({
+        date: rowDateLabel(row),
+        dueNo: row.dueNo || '-',
+        member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+        type: row.savingsTypeLabel || row.savingsType || '-',
+        period: row.period || '-',
+        total: amount(row.totalDuePaisa),
+        status: row.statusLabel || row.status || '-',
+        paidAt: row.paidAt ? formatDate(row.paidAt) : (row.paidAtText || '-'),
+      })),
+    );
+  }
 
-  drawSiteStatementSection(
-    doc,
-    'EXPENSES',
-    [
-      { key: 'date', label: 'DATE', width: 46 },
-      { key: 'expenseNo', label: 'EXPENSE NO', width: 78 },
-      { key: 'title', label: 'TITLE', width: 126 },
-      { key: 'category', label: 'CATEGORY', width: 63 },
-      { key: 'payee', label: 'PAYEE', width: 59 },
-      { key: 'amount', label: 'AMOUNT', width: 57, align: 'right' },
-      { key: 'status', label: 'STATUS', width: 66 },
-    ],
-    expenses.map((row) => ({
-      date: rowDateLabel(row),
-      expenseNo: row.expenseNo || '-',
-      title: row.title || '-',
-      category: row.category || '-',
-      payee: row.payee || '-',
-      amount: amount(row.amountPaisa),
-      status: row.statusLabel || row.status || '-',
-    })),
-  );
+  if (sections.includes('expenses')) {
+    drawSiteStatementSection(
+      doc,
+      'EXPENSES',
+      [
+        { key: 'date', label: 'DATE', width: 46 },
+        { key: 'expenseNo', label: 'EXPENSE NO', width: 78 },
+        { key: 'title', label: 'TITLE', width: 126 },
+        { key: 'category', label: 'CATEGORY', width: 63 },
+        { key: 'payee', label: 'PAYEE', width: 59 },
+        { key: 'amount', label: 'AMOUNT', width: 57, align: 'right' },
+        { key: 'status', label: 'STATUS', width: 66 },
+      ],
+      expenses.map((row) => ({
+        date: rowDateLabel(row),
+        expenseNo: row.expenseNo || '-',
+        title: row.title || '-',
+        category: row.category || '-',
+        payee: row.payee || '-',
+        amount: amount(row.amountPaisa),
+        status: row.statusLabel || row.status || '-',
+      })),
+    );
+  }
 
-  drawSiteStatementSection(
-    doc,
-    'PAYMENTS',
-    [
-      { key: 'date', label: 'DATE', width: 48 },
-      { key: 'paymentNo', label: 'PAYMENT NO', width: 76 },
-      { key: 'receiptNo', label: 'RECEIPT NO', width: 56 },
-      { key: 'member', label: 'MEMBER', width: 118 },
-      { key: 'method', label: 'METHOD', width: 50 },
-      { key: 'providerRef', label: 'REF', width: 50 },
-      { key: 'amount', label: 'AMOUNT', width: 48, align: 'right' },
-      { key: 'status', label: 'STATUS', width: 49 },
-    ],
-    payments.map((row) => ({
-      date: rowDateLabel(row),
-      paymentNo: row.paymentNo || '-',
-      receiptNo: row.receiptNo || '-',
-      member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
-      method: row.methodLabel || row.method || '-',
-      providerRef: row.providerRef || '-',
-      amount: amount(row.amountPaisa),
-      status: row.statusLabel || row.status || '-',
-    })),
-  );
+  if (sections.includes('payments')) {
+    drawSiteStatementSection(
+      doc,
+      'PAYMENTS',
+      [
+        { key: 'date', label: 'DATE', width: 48 },
+        { key: 'paymentNo', label: 'PAYMENT NO', width: 76 },
+        { key: 'receiptNo', label: 'RECEIPT NO', width: 56 },
+        { key: 'member', label: 'MEMBER', width: 118 },
+        { key: 'method', label: 'METHOD', width: 50 },
+        { key: 'providerRef', label: 'REF', width: 50 },
+        { key: 'amount', label: 'AMOUNT', width: 48, align: 'right' },
+        { key: 'status', label: 'STATUS', width: 49 },
+      ],
+      payments.map((row) => ({
+        date: rowDateLabel(row),
+        paymentNo: row.paymentNo || '-',
+        receiptNo: row.receiptNo || '-',
+        member: row.member || [row.memberCode, row.memberName].filter(Boolean).join(' ') || '-',
+        method: row.methodLabel || row.method || '-',
+        providerRef: row.providerRef || '-',
+        amount: amount(row.amountPaisa),
+        status: row.statusLabel || row.status || '-',
+      })),
+    );
+  }
 
   drawSiteStatementFooters(doc);
   doc.end();
