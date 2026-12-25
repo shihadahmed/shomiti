@@ -202,7 +202,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* ── Full-Site Financial Statement Download (Super Admin / Admin only) ── */}
+      {/* ── Statement Download (Super Admin / Admin only) ── */}
       {canAccessSiteStatement && <SiteStatementCard />}
 
       {/* ── 3 Separate Charts (Savings, Due, Expense) with their own Date Range & Monthly/Yearly toggle ── */}
