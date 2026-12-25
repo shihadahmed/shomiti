@@ -77,12 +77,5 @@ router.post(
   validate,
   memberController.resetMemberPassword,
 );
-router.delete(
-  '/:id',
-  requireRoles(ROLES.SUPER_ADMIN),
-  memberIdParam,
-  validate,
-  memberController.deleteMember,
-);
 
 export default router;

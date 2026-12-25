@@ -9,6 +9,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import app from '../src/app.js';
 import cloudinary from '../src/config/cloudinary.js';
 import { PRIVATE_UPLOAD_ROOT, PUBLIC_UPLOAD_ROOT } from '../src/middleware/upload.js';
+import { withDeleted } from '../src/utils/softDeleteScope.js';
 import User from '../src/models/User.js';
 import Role from '../src/models/Role.js';
 import Member from '../src/models/Member.js';
@@ -461,23 +462,28 @@ describe('permanent delete authorization', () => {
 });
 
 describe('permanent delete account-level and unsupported records', () => {
-  test('keeps soft deactivation available for members', async () => {
+  test('soft-delete member via records route (replaces retired DELETE /api/members/:id)', async () => {
     const { member, linkedUser } = await makeLinkedMember();
 
     const res = await auth(
-      request(app).delete(`/api/members/${member._id}`),
-      adminToken,
+      request(app).delete(`/api/records/members/${member._id}`),
+      treasurerToken,
     );
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
 
-    const refreshedMember = await Member.findById(member._id);
-    const refreshedUser = await User.findById(linkedUser._id);
+    // Member is soft-deleted as root (not RESIGNED status)
+    const refreshedMember = await Member.findById(member._id, null, withDeleted());
     assert.ok(refreshedMember);
+    assert.strictEqual(refreshedMember.deletedAt != null, true);
+    assert.strictEqual(refreshedMember.deletedAsRoot, true);
+
+    // Linked user is deactivated
+    const refreshedUser = await User.findById(linkedUser._id);
     assert.ok(refreshedUser);
-    assert.strictEqual(refreshedMember.status, MEMBER_STATUS.RESIGNED);
     assert.strictEqual(refreshedUser.isActive, false);
+
     const audit = await AuditLog.findOne({
-      action: 'member.deactivated',
+      action: 'member.soft_deleted',
       entityId: member._id,
     });
     assert.ok(audit);

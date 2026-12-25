@@ -1037,100 +1037,6 @@ export async function verifyPayment(paymentId, { approved, rejectionReason }, ac
   }
 }
 
-export async function reverseSavingsTransaction(transactionId, actor, req) {
-  const session = await mongoose.startSession();
-
-  try {
-    const reversed = await session.withTransaction(async () => {
-      const txn = await SavingsTransaction.findById(transactionId).session(session);
-      if (!txn) throw ApiError.notFound('Transaction not found.', 'TRANSACTION_NOT_FOUND');
-
-      const paymentIds = [];
-      if (txn.payment) paymentIds.push(txn.payment);
-
-      const linkedPayments = await Payment.find({
-        $or: [
-          ...(txn.payment ? [{ _id: txn.payment }] : []),
-          ...(txn.savingsDue ? [{ savingsDue: txn.savingsDue }] : []),
-          { transaction: txn._id },
-        ],
-      }).session(session);
-
-      for (const payment of linkedPayments) {
-        paymentIds.push(payment._id);
-      }
-
-      if (txn.status === TRANSACTION_STATUS.POSTED) {
-        const account = await SavingsAccount.findById(txn.account).session(session);
-        if (!account) throw ApiError.notFound('Savings account not found.', 'ACCOUNT_NOT_FOUND');
-
-        if (txn.type === TRANSACTION_TYPES.DEPOSIT) {
-          if (account.balancePaisa < txn.amountPaisa) {
-            throw ApiError.conflict(
-              'Savings balance is lower than the transaction being reversed.',
-              'INVALID_REVERSAL_BALANCE',
-            );
-          }
-          account.balancePaisa -= txn.amountPaisa;
-        } else if (txn.type === TRANSACTION_TYPES.WITHDRAWAL) {
-          account.balancePaisa += txn.amountPaisa;
-        }
-        await account.save({ session });
-      }
-
-      const dueIds = [];
-      if (txn.savingsDue) dueIds.push(txn.savingsDue);
-      for (const payment of linkedPayments) {
-        if (payment.savingsDue) dueIds.push(payment.savingsDue);
-      }
-
-      const uniqueDueIds = [...new Set(dueIds.map((id) => String(id)))];
-      if (uniqueDueIds.length) {
-        await SavingsDue.updateMany(
-          { _id: { $in: uniqueDueIds } },
-          {
-            $set: { status: SAVINGS_DUE_STATUS.DUE },
-            $unset: {
-              paidAt: 1,
-              payment: 1,
-              cancelledAt: 1,
-              cancelledBy: 1,
-              cancellationReason: 1,
-            },
-          },
-          { session },
-        );
-      }
-
-      const uniquePaymentIds = [...new Set(paymentIds.map((id) => String(id)))];
-      if (uniquePaymentIds.length) {
-        await Payment.deleteMany({ _id: { $in: uniquePaymentIds } }, { session });
-      }
-
-      await SavingsTransaction.deleteOne({ _id: txn._id }, { session });
-
-      // Recalculate running balanceAfterPaisa and sync SavingsAccount.balancePaisa
-      await recalculateAccountBalance(txn.account, session);
-
-      await writeAudit({
-        actor: actor._id,
-        action: 'savings.transaction.reversed',
-        entityType: 'SavingsTransaction',
-        entityId: txn._id,
-        before: txn,
-        req,
-        session,
-      });
-
-      return txn;
-    });
-
-    return reversed;
-  } finally {
-    await session.endSession();
-  }
-}
-
 async function applyPosting({ txn, actor, session, effectiveDate = nowInDhaka() }) {
   const account = await SavingsAccount.findById(txn.account).session(session);
   if (!account) throw ApiError.notFound('Savings account not found.', 'ACCOUNT_NOT_FOUND');
@@ -2285,7 +2191,6 @@ export default {
   recalculateAccountBalance,
   paySavingsDue,
   verifyPayment,
-  reverseSavingsTransaction,
   listPaymentSlips,
   getPaymentSlipById,
   listDues,

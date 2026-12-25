@@ -36,12 +36,6 @@ export const updateMember = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { member }, message: 'Member updated successfully.' });
 });
 
-/** DELETE /api/members/:id — soft deactivate, history is retained. */
-export const deleteMember = asyncHandler(async (req, res) => {
-  const member = await memberService.deactivateMember(req.params.id, req.user, req);
-  res.json({ success: true, data: { member }, message: 'Member deactivated successfully.' });
-});
-
 /** GET /api/members/:id/transactions */
 export const getMemberTransactions = asyncHandler(async (req, res) => {
   const result = await memberService.getMemberTransactions(req.params.id, req.query, req.user);
@@ -103,7 +97,6 @@ export default {
   getMember,
   createMember,
   updateMember,
-  deleteMember,
   getMemberTransactions,
   uploadPhoto,
   downloadPhoto,

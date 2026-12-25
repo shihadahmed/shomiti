@@ -192,13 +192,6 @@ router.get(
   validate,
   savingsController.transactionDetail,
 );
-router.delete(
-  '/transactions/:id',
-  requireRoles(ROLES.SUPER_ADMIN, ROLES.TREASURER),
-  transactionIdParam,
-  validate,
-  savingsController.reverseTransaction,
-);
 router.get('/members/:memberId/accounts', savingsController.memberAccounts);
 
 export default router;

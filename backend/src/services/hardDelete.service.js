@@ -78,7 +78,7 @@ function collectBatchIds(docs) {
  * Returns { deleted: counts, files }.
  * When force is true (closure from active handler), skips completeness check.
  */
-async function purgeRootBatch(batch, actor, session, req, entity, force = false) {
+async function purgeRootBatch(batch, actor, session, req, entity, force = false, deletedIds = null) {
   const Model = MODEL_BY_NAME[batch.rootModel];
   const rootId = batch.rootId;
   const rootModelName = batch.rootModel;
@@ -95,9 +95,16 @@ async function purgeRootBatch(batch, actor, session, req, entity, force = false)
   const { docs, users, missingCoreIds, missingUserIds } =
     await loadBatchDocuments(batch, session);
 
-  // For direct purge (not closure from active handler), require completeness
-  if (!force && (missingCoreIds.length || missingUserIds.length)) {
-    throw ApiError.conflict('Deletion batch is incomplete.', 'DELETION_BATCH_UNAVAILABLE');
+  // When force is false (direct purge or closure from active handler), require
+  // completeness — but treat docs deleted by the current operation as accounted
+  // for (they existed before the handler removed them within the same txn).
+  if (!force) {
+    const trulyMissingCore = missingCoreIds.filter(
+      (id) => deletedIds && !deletedIds.has(id),
+    );
+    if (trulyMissingCore.length || missingUserIds.length) {
+      throw ApiError.conflict('Deletion batch is incomplete.', 'DELETION_BATCH_UNAVAILABLE');
+    }
   }
 
   // Member batch guard re-check against loaded users
@@ -199,7 +206,7 @@ async function purgeRootBatch(batch, actor, session, req, entity, force = false)
  * Transitively close over deleted batches referenced by a set of doc ids,
  * purge each complete batch, and return all purged batch ids and combined counts.
  */
-async function closeAndPurgeBatches(initialBatchIds, actor, session, req) {
+async function closeAndPurgeBatches(initialBatchIds, actor, session, req, deletedIds = null) {
   const batchIdsToProcess = new Set(initialBatchIds);
   const processedBatchIds = new Set();
   const allDeletedCounts = {
@@ -225,7 +232,7 @@ async function closeAndPurgeBatches(initialBatchIds, actor, session, req) {
       }
 
       changed = true;
-      const purgeResult = await purgeRootBatch(batch, actor, session, req, batch.entity);
+      const purgeResult = await purgeRootBatch(batch, actor, session, req, batch.entity, false, deletedIds);
 
       for (const key of Object.keys(allDeletedCounts)) {
         allDeletedCounts[key] += (purgeResult.deleted[key] || 0);
@@ -301,8 +308,7 @@ async function hardDeleteSavingsTransaction({ id, actor, req, session }) {
     dueIds,
     removedPaymentIds: paymentIds,
     removedTxnIds: txnIds,
-    session,
-  });
+    session });
   await recalcAccounts(accountIds, session);
   const notificationCount = await deleteLinkedNotifications({
     paymentIds,
@@ -310,6 +316,13 @@ async function hardDeleteSavingsTransaction({ id, actor, req, session }) {
     dueIds: deletedDueIds,
     session,
   });
+
+  const deletedIds = new Set([
+    ...paymentIds.map(String),
+    ...txnIds.map(String),
+    ...deletedDueIds.map(String),
+  ]);
+
   const filesToCleanup = await filterUnusedFiles(files, session);
 
   const deleted = createCounts();
@@ -330,7 +343,7 @@ async function hardDeleteSavingsTransaction({ id, actor, req, session }) {
     session,
   });
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 async function hardDeletePayment({ id, actor, req, session }) {
@@ -392,6 +405,13 @@ async function hardDeletePayment({ id, actor, req, session }) {
     dueIds: deletedDueIds,
     session,
   });
+
+  const deletedIds = new Set([
+    ...paymentIds.map(String),
+    ...txnIds.map(String),
+    ...deletedDueIds.map(String),
+  ]);
+
   const filesToCleanup = await filterUnusedFiles(files, session);
 
   const deleted = createCounts();
@@ -412,7 +432,7 @@ async function hardDeletePayment({ id, actor, req, session }) {
     session,
   });
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 async function hardDeleteSavingsDue({ id, actor, req, session }) {
@@ -446,6 +466,12 @@ async function hardDeleteSavingsDue({ id, actor, req, session }) {
   for (const payment of paymentsToDelete) collectPaymentFiles(payment, files);
 
   const batchIds = collectBatchIds([due, ...paymentsToDelete, ...txnsToDelete]);
+
+  const deletedIds = new Set([
+    ...paymentIds.map(String),
+    ...txnIds.map(String),
+    String(due._id),
+  ]);
 
   const approvalResult = await ApprovalRequest.deleteMany(
     { entityType: 'savings_due', entityId: due._id },
@@ -481,7 +507,7 @@ async function hardDeleteSavingsDue({ id, actor, req, session }) {
     session,
   });
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 async function hardDeleteSavingsAccount({ id, actor, req, session }) {
@@ -547,6 +573,14 @@ async function hardDeleteSavingsAccount({ id, actor, req, session }) {
     removedTxnIds: txnIds,
     session,
   });
+
+  const deletedIds = new Set([
+    ...txnIds.map(String),
+    ...paymentIds.map(String),
+    ...deletedDueIds.map(String),
+    String(account._id),
+  ]);
+
   await account.deleteOne({ session });
 
   const survivingAccountIds = uniqueIds(txns.map((txn) => txn.account))
@@ -580,7 +614,7 @@ async function hardDeleteSavingsAccount({ id, actor, req, session }) {
     session,
   });
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 async function hardDeleteMemberSavingsAccount({ id, actor, req, session }) {
@@ -638,6 +672,13 @@ async function hardDeleteMemberSavingsAccount({ id, actor, req, session }) {
   await memberAccount.deleteOne({ session });
   await recalcAccounts(accountIds, session);
 
+  const deletedIds = new Set([
+    ...paymentIds.map(String),
+    ...txnIds.map(String),
+    ...dueIds.map(String),
+    String(memberAccount._id),
+  ]);
+
   const notificationCount = await deleteLinkedNotifications({
     paymentIds,
     receiptNos,
@@ -666,7 +707,7 @@ async function hardDeleteMemberSavingsAccount({ id, actor, req, session }) {
     session,
   });
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 async function hardDeleteMember({ id, actor, req, session }) {
@@ -762,6 +803,19 @@ async function hardDeleteMember({ id, actor, req, session }) {
   await deleteManyById(User, idsOf(users), session);
   await member.deleteOne({ session });
 
+  const deletedIds = new Set([
+    ...idsOf(payments).map(String),
+    ...idsOf(txns).map(String),
+    ...dueIds.map(String),
+    ...idsOf(memberAccounts).map(String),
+    ...idsOf(accounts).map(String),
+    ...idsOf(reminders).map(String),
+    ...idsOf(enrollments).map(String),
+    ...idsOf(documents).map(String),
+    ...idsOf(users).map(String),
+    String(member._id),
+  ]);
+
   const filesToCleanup = await filterUnusedFiles(files, session);
 
   const deleted = createCounts();
@@ -794,7 +848,7 @@ async function hardDeleteMember({ id, actor, req, session }) {
     ...reminders, ...enrollments, ...documents,
   ]);
 
-  return { deleted, files: filesToCleanup, batchIds };
+  return { deleted, files: filesToCleanup, batchIds, deletedIds };
 }
 
 const HANDLERS = {
@@ -843,6 +897,9 @@ export async function hardDeleteEntity(entity, id, actor, req) {
         } else if (deletedRoot.deletedAsRoot !== true) {
           throw ApiError.conflict('Record is not a deletion root.', 'NOT_A_DELETION_ROOT');
         } else {
+          if (!deletedRoot.deletionBatch) {
+            throw ApiError.conflict('Deletion batch is unavailable.', 'DELETION_BATCH_UNAVAILABLE');
+          }
           const batch = await DeletionBatch.findById(deletedRoot.deletionBatch);
           if (
             !batch
@@ -860,7 +917,13 @@ export async function hardDeleteEntity(entity, id, actor, req) {
         // Active root: call handler, then close over any deleted batches discovered.
         result = await handler({ id, actor, req, session });
         if (result.batchIds && result.batchIds.size > 0) {
-          const closure = await closeAndPurgeBatches(result.batchIds, actor, session, req);
+          const closure = await closeAndPurgeBatches(
+            result.batchIds,
+            actor,
+            session,
+            req,
+            result.deletedIds,
+          );
           for (const key of Object.keys(result.deleted)) {
             result.deleted[key] += (closure.deletedCounts[key] || 0);
           }

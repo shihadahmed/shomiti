@@ -126,6 +126,7 @@ describe('permanent delete - batch incomplete guard', () => {
     await env.mongoose.model('SavingsTransaction').updateOne(
       { _id: entry.txn._id },
       { deletionBatch: null },
+      { ...withDeleted() },
     );
 
     const res = await env.permanentDelete(
@@ -136,9 +137,11 @@ describe('permanent delete - batch incomplete guard', () => {
     assert.strictEqual(res.status, 409);
     assert.strictEqual(res.body.error.code, 'DELETION_BATCH_UNAVAILABLE');
 
-    // Root still deleted, batch still 'deleted'
+    // Root still exists (purge rolled back due to incomplete batch),
+    // deletionBatch was cleared outside the transaction
     const txn = await env.mongoose.model('SavingsTransaction').findById(entry.txn._id, null, withDeleted());
-    assert.strictEqual(txn, null);
+    assert.ok(txn);
+    assert.strictEqual(txn.deletionBatch, null);
 
     const batch = await DeletionBatch.findOne({ rootId: entry.txn._id });
     assert.strictEqual(batch.status, 'deleted');

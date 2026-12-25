@@ -604,48 +604,6 @@ export async function getMemberPhoto(id) {
   };
 }
 
-export async function deactivateMember(id, actor, req) {
-  assertObjectId(id);
-  const member = await Member.findById(id);
-  if (!member) throw ApiError.notFound('Member not found.', 'MEMBER_NOT_FOUND');
-
-  const { user } = await ensureLinkedUser(member, { create: false });
-
-  if (user) {
-    if (user.role === ROLES.SUPER_ADMIN) {
-      throw ApiError.badRequest(
-        'A Super Admin account cannot be deactivated from member management.',
-        'SUPER_ADMIN_DELETE_FORBIDDEN',
-      );
-    }
-    if (actor._id.toString() === user._id.toString()) {
-      throw ApiError.badRequest('You cannot deactivate your own account.', 'SELF_DELETION_FORBIDDEN');
-    }
-  }
-
-  const before = member.toObject();
-  member.status = MEMBER_STATUS.RESIGNED;
-  await member.save();
-
-  if (user) {
-    user.isActive = false;
-    user.tokenVersion = (user.tokenVersion || 0) + 1;
-    await user.save();
-  }
-
-  await writeAudit({
-    actor: actor._id,
-    action: 'member.deactivated',
-    entityType: 'Member',
-    entityId: member._id,
-    before,
-    after: member,
-    req,
-  });
-
-  return member;
-}
-
 export async function getMemberTransactions(id, query = {}, actor = null) {
   assertObjectId(id);
   const parent = await Member.findById(id).select('_id');
@@ -814,7 +772,6 @@ export default {
   updateMember,
   setMemberPhoto,
   getMemberPhoto,
-  deactivateMember,
   getMemberTransactions,
   getMemberOptions,
   updateMemberRole,
