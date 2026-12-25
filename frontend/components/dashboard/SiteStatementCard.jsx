@@ -1,13 +1,21 @@
 'use client';
 
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useLang } from '@/lib/useLang';
+import { apiGet } from '@/lib/useApi';
 import { downloadFile } from '@/lib/download';
 import { Button, Icon } from '@/components/ui/common';
 
 const MIN_YEAR = 1900;
 const MAX_YEAR = 2100;
+const SUBJECT_OPTIONS = [
+  { value: 'all', key: 'siteStatement.subjectAll' },
+  { value: 'savings', key: 'siteStatement.subjectSavings' },
+  { value: 'dues', key: 'siteStatement.subjectDues' },
+  { value: 'expenses', key: 'siteStatement.subjectExpenses' },
+  { value: 'payments', key: 'siteStatement.subjectPayments' },
+];
 
 /** Today's calendar date (YYYY-MM-DD) in Dhaka time. */
 function dhakaToday() {
@@ -22,20 +30,60 @@ function dhakaToday() {
 }
 
 export default function SiteStatementCard() {
-  const { tr } = useLang();
+  const { tr, lang } = useLang();
   const fieldId = useId();
   const [today] = useState(dhakaToday);
   const [mode, setMode] = useState('range');
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
   const [year, setYear] = useState(today.slice(0, 4));
+  const [subject, setSubject] = useState('all');
+  const [memberId, setMemberId] = useState('');
+  const [members, setMembers] = useState([]);
   const [downloading, setDownloading] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMembers() {
+      try {
+        const query = { limit: 100, sortBy: 'code', sortOrder: 'asc' };
+        const first = await apiGet('/members', { ...query, page: 1 });
+        let items = first?.items || [];
+        const pages = Math.max(1, Number(first?.meta?.pages || 1));
+        if (pages > 1) {
+          const remaining = await Promise.all(
+            Array.from({ length: pages - 1 }, (_, index) =>
+              apiGet('/members', { ...query, page: index + 2 }),
+            ),
+          );
+          for (const result of remaining) {
+            items = items.concat(result?.items || []);
+          }
+        }
+        if (!cancelled) setMembers(items.filter((member) => !member.deletedAt));
+      } catch {
+        if (!cancelled) setMembers([]);
+      }
+    }
+    loadMembers();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const memberOptionLabel = (member) => {
+    const name = lang === 'bn' && member.fullNameBn
+      ? member.fullNameBn
+      : (member.fullName || member.fullNameBn || '');
+    return member.code ? `${member.code} — ${name}` : name;
+  };
 
   const handleDownload = async (format) => {
     if (downloading) return;
 
-    let query;
-    let filename;
+    let periodParams;
+    let periodStart;
+    let periodEnd;
     if (mode === 'year') {
       const selectedYear = String(year).trim();
       const numericYear = Number(selectedYear);
@@ -47,8 +95,9 @@ export default function SiteStatementCard() {
         toast.error(tr('siteStatement.errorYear'));
         return;
       }
-      query = new URLSearchParams({ year: selectedYear, format });
-      filename = `site-statement-${selectedYear}-01-01-to-${selectedYear}-12-31.${format}`;
+      periodParams = { year: selectedYear };
+      periodStart = `${selectedYear}-01-01`;
+      periodEnd = `${selectedYear}-12-31`;
     } else {
       if (!from || !to) {
         toast.error(tr('siteStatement.errorRangeRequired'));
@@ -58,9 +107,26 @@ export default function SiteStatementCard() {
         toast.error(tr('siteStatement.errorRangeOrder'));
         return;
       }
-      query = new URLSearchParams({ from, to, format });
-      filename = `site-statement-${from}-to-${to}.${format}`;
+      periodParams = { from, to };
+      periodStart = from;
+      periodEnd = to;
     }
+
+    const query = new URLSearchParams({ ...periodParams, format, subject });
+    if (memberId) query.set('memberId', memberId);
+
+    const filenameParts = ['site-statement'];
+    if (subject !== 'all') filenameParts.push(subject);
+    if (memberId) {
+      const selectedMember = members.find((member) => member._id === memberId);
+      const code = String(selectedMember?.code || selectedMember?._id || 'member')
+        .trim()
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (code) filenameParts.push(code);
+    }
+    filenameParts.push(`${periodStart}-to-${periodEnd}.${format}`);
+    const filename = filenameParts.join('-');
 
     setDownloading(format);
     try {
@@ -190,6 +256,51 @@ export default function SiteStatementCard() {
                   />
                 </div>
               )}
+
+              <div className="w-[150px]">
+                <label
+                  htmlFor={`${fieldId}-subject`}
+                  className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-500"
+                >
+                  {tr('siteStatement.subject')}
+                </label>
+                <select
+                  id={`${fieldId}-subject`}
+                  value={subject}
+                  onChange={(event) => setSubject(event.target.value)}
+                  disabled={Boolean(downloading)}
+                  className="input"
+                >
+                  {SUBJECT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {tr(option.key)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="w-[220px]">
+                <label
+                  htmlFor={`${fieldId}-member`}
+                  className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-brand-500"
+                >
+                  {tr('siteStatement.member')}
+                </label>
+                <select
+                  id={`${fieldId}-member`}
+                  value={memberId}
+                  onChange={(event) => setMemberId(event.target.value)}
+                  disabled={Boolean(downloading)}
+                  className="input"
+                >
+                  <option value="">{tr('siteStatement.allMembers')}</option>
+                  {members.map((member) => (
+                    <option key={member._id} value={member._id}>
+                      {memberOptionLabel(member)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -219,7 +330,14 @@ export default function SiteStatementCard() {
 
           <div className="mt-4 flex items-start gap-2 rounded-xl border border-brand-100 bg-white px-3.5 py-2.5 text-[11px] leading-relaxed text-brand-500">
             <Icon name="info" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-400" />
-            <p>{tr('siteStatement.scope')}</p>
+            <div>
+              <p>{tr('siteStatement.scope')}</p>
+              {memberId && (
+                <p className="mt-1 font-medium text-brand-600">
+                  {tr('siteStatement.memberExpenseNote')}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </div>
