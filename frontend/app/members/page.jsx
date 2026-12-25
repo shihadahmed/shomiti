@@ -3,14 +3,13 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { toast } from 'react-toastify';
 import { useAuthStore } from '@/lib/auth';
 import { useLang } from '@/lib/useLang';
-import { useApi, apiDelete } from '@/lib/useApi';
+import { useApi } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import SearchParamSync from '@/components/layout/SearchParamSync';
 import MemberAccessModal from '@/components/members/MemberAccessModal';
-import PermanentDeleteButton from '@/components/ui/PermanentDeleteButton';
+import RecordDeleteActions from '@/components/ui/RecordDeleteActions';
 import {
   Icon,
   Button,
@@ -93,6 +92,10 @@ export default function MembersPage() {
     enabled: isAuthenticated,
   });
 
+  const handleMembersChanged = useCallback(() => {
+    reload();
+  }, [reload]);
+
   useEffect(() => {
     setMounted(true);
     let active = true;
@@ -150,27 +153,6 @@ export default function MembersPage() {
 
   const openAdd = () => {
     router.push('/members/add');
-  };
-
-  const handleDelete = async (id) => {
-    if (
-      !window.confirm(
-        safeTr(
-          tr,
-          'common.confirm',
-          isBn ? 'আপনি কি নিশ্চিতভাবে এই সদস্যকে মুছে ফেলতে চান?' : 'Are you sure you want to delete this member?'
-        )
-      )
-    ) {
-      return;
-    }
-    try {
-      await apiDelete(`/members/${id}`);
-      toast.success(safeTr(tr, 'toast.deleted', isBn ? 'সদস্য মুছে ফেলা হয়েছে' : 'Member deleted successfully'));
-      reload();
-    } catch (requestError) {
-      toast.error(requestError?.message || safeTr(tr, 'error.generic', 'Something went wrong'));
-    }
   };
 
   const openAccessModal = (member) => {
@@ -346,9 +328,13 @@ export default function MembersPage() {
                 <tbody className="divide-y divide-brand-100/80 bg-white">
                   {members.map((member) => {
                     const memberName = isBn && member.fullNameBn ? member.fullNameBn : member.fullName;
+                    const isDeleted = Boolean(member.deletedAt);
 
                     return (
-                      <tr key={member._id} className="transition-colors hover:bg-brand-50/40">
+                      <tr
+                        key={member._id}
+                        className={`transition-colors ${isDeleted ? 'record-row-deleted' : 'hover:bg-brand-50/40'}`}
+                      >
                         <td className="whitespace-nowrap px-5 py-3">
                           <span className="rounded-md border border-brand-200/70 bg-brand-50/80 px-2 py-0.5 font-mono text-xs font-semibold text-brand-900">
                             {member.code || '—'}
@@ -359,12 +345,28 @@ export default function MembersPage() {
                           <div className="flex items-center gap-3">
                             <Avatar name={memberName} src={member.photo} size="sm" />
                             <div className="flex min-w-0 flex-col">
-                              <Link
-                                href={`/members/${member._id}`}
-                                className="truncate font-semibold text-brand-900 transition hover:text-brand-600"
-                              >
-                                {memberName}
-                              </Link>
+                              <div className="flex min-w-0 items-center gap-2">
+                                {isDeleted ? (
+                                  <span
+                                    className="truncate font-semibold"
+                                    title={safeTr(tr, 'delete.deletedRowLabel', isBn ? 'মুছে ফেলা রেকর্ড' : 'Deleted record')}
+                                  >
+                                    {memberName}
+                                  </span>
+                                ) : (
+                                  <Link
+                                    href={`/members/${member._id}`}
+                                    className="truncate font-semibold text-brand-900 transition hover:text-brand-600"
+                                  >
+                                    {memberName}
+                                  </Link>
+                                )}
+                                {isDeleted && (
+                                  <span className="shrink-0 rounded-full border border-brand-200 bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold">
+                                    {safeTr(tr, 'delete.deleted', isBn ? 'মুছে ফেলা হয়েছে' : 'Deleted')}
+                                  </span>
+                                )}
+                              </div>
                               {(member.email || member.nid) && (
                                 <span className="truncate font-mono text-[11px] text-brand-500">
                                   {member.email || member.nid}
@@ -409,36 +411,28 @@ export default function MembersPage() {
                           )}
                         </td>
 
-                        <td className="whitespace-nowrap px-5 py-3 text-right">
+                        <td
+                          className={`whitespace-nowrap px-5 py-3 text-right ${
+                            isDeleted ? 'record-actions-cell' : ''
+                          }`}
+                        >
                           <div className="flex items-center justify-end gap-1.5">
-                            {canManageMembers?.() && (
-                              <>
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openAccessModal(member)}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200 bg-white text-brand-600 transition hover:bg-brand-50 hover:text-brand-900"
-                                    title={safeTr(tr, 'members.access.manage', isBn ? 'অ্যাক্সেস নিয়ন্ত্রণ' : 'Manage Access')}
-                                  >
-                                    <Icon name="userCog" className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(member._id)}
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/50 text-rose-600 transition hover:bg-rose-100"
-                                  title={safeTr(tr, 'common.delete', isBn ? 'মুছে ফেলুন' : 'Delete')}
-                                >
-                                  <Icon name="trash" className="h-3.5 w-3.5" />
-                                </button>
-                              </>
+                            {!isDeleted && canManageMembers?.() && isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => openAccessModal(member)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand-200 bg-white text-brand-600 transition hover:bg-brand-50 hover:text-brand-900"
+                                title={safeTr(tr, 'members.access.manage', isBn ? 'অ্যাক্সেস নিয়ন্ত্রণ' : 'Manage Access')}
+                              >
+                                <Icon name="userCog" className="h-3.5 w-3.5" />
+                              </button>
                             )}
-                            <PermanentDeleteButton
+                            <RecordDeleteActions
                               entity="members"
-                              id={member._id}
-                              label={member.code}
+                              record={member}
+                              label={member.code || member.fullName}
                               recordType="Member"
-                              onDeleted={reload}
+                              onChanged={handleMembersChanged}
                             />
                           </div>
                         </td>
