@@ -1,5 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import * as reportService from '../services/report.service.js';
+import * as siteStatementService from '../services/site-statement.service.js';
 import ApiError from '../utils/ApiError.js';
 
 export const getReport = asyncHandler(async (req, res) => {
@@ -31,4 +32,13 @@ export const exportReport = asyncHandler(async (req, res) => {
   res.send(data);
 });
 
-export default { getReport, exportReport };
+export const exportSiteStatement = asyncHandler(async (req, res) => {
+  const { buffer, filename, contentType } = await siteStatementService.exportSiteStatement(req.query);
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', buffer.length);
+  res.send(buffer);
+});
+
+export default { getReport, exportReport, exportSiteStatement };
