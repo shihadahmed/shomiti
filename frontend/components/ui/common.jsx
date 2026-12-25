@@ -64,6 +64,7 @@ import {
   ExternalLink,
   HelpCircle,
   Paperclip,
+  RotateCcw,
 } from 'lucide-react';
 
 const ICONS = {
@@ -82,7 +83,7 @@ const ICONS = {
   bell: Bell, settings: Settings, info: Info, id: Contact, briefcase: Briefcase,
   mail: Mail, key: KeyRound, copy: Copy, pencilLine: PencilLine,
   userCog: UserCog, externalLink: ExternalLink, helpCircle: HelpCircle,
-  paperclip: Paperclip,
+  paperclip: Paperclip, restore: RotateCcw,
 };
 
 const BOLD_ICONS = new Set([

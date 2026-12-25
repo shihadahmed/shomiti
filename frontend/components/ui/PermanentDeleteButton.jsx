@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { toast } from 'react-toastify';
 import { useAuthStore } from '@/lib/auth';
+import { useLang } from '@/lib/useLang';
 import { apiDelete, describeApiError } from '@/lib/useApi';
 import { Modal, Button, Icon, Input } from './common';
 
@@ -18,11 +19,12 @@ export default function PermanentDeleteButton({
   variant = 'icon',
   className = '',
   buttonLabel,
-  title = 'Permanent Delete',
+  title,
   recordType,
-  successMessage = 'Record permanently deleted.',
+  successMessage,
   disabled = false,
 }) {
+  const { tr } = useLang();
   const hasRole = useAuthStore((state) => state.hasRole);
   const isSuperAdmin = hasRole('super_admin');
 
@@ -33,6 +35,7 @@ export default function PermanentDeleteButton({
 
   if (!isSuperAdmin) return null;
 
+  const modalTitle = title || tr('delete.permanentDeleteTitle');
   const requiresTyping = entity === 'members';
   const expected = String(label || '').trim();
   const canConfirm = !requiresTyping
@@ -59,7 +62,7 @@ export default function PermanentDeleteButton({
     setBusy(true);
     try {
       const result = await apiDelete(endpoint || `/admin/permanent/${entity}/${id}`);
-      toast.success(successMessage);
+      toast.success(successMessage || tr('delete.permanentSuccess'));
       setOpen(false);
       setStep('warning');
       setTyped('');
@@ -74,11 +77,11 @@ export default function PermanentDeleteButton({
   const footer = (
     <div className="flex flex-wrap items-center justify-end gap-2">
       <Button variant="secondary" size="sm" onClick={closeModal} disabled={busy}>
-        Cancel
+        {tr('delete.cancel')}
       </Button>
       {requiresTyping && step === 'warning' ? (
         <Button variant="danger" size="sm" onClick={() => setStep('confirm')}>
-          Continue
+          {tr('delete.confirm')}
         </Button>
       ) : (
         <Button
@@ -86,10 +89,10 @@ export default function PermanentDeleteButton({
           size="sm"
           onClick={handleConfirm}
           loading={busy}
-          loadingLabel="Deleting..."
+          loadingLabel={tr('delete.permanentDeleting')}
           disabled={!canConfirm || disabled}
         >
-          Permanently Delete
+          {tr('delete.permanentDeleteButton')}
         </Button>
       )}
     </div>
@@ -105,10 +108,10 @@ export default function PermanentDeleteButton({
           className={className}
           onClick={openModal}
           disabled={disabled}
-          aria-label={buttonLabel || title}
+          aria-label={buttonLabel || modalTitle}
         >
           <Icon name="trash" className="h-4 w-4" />
-          {buttonLabel || 'Permanent Delete'}
+          {buttonLabel || tr('delete.permanentDelete')}
         </Button>
       ) : (
         <button
@@ -116,21 +119,21 @@ export default function PermanentDeleteButton({
           className={`btn-icon h-8 w-8 text-red-500 hover:bg-red-100 ${className}`}
           onClick={openModal}
           disabled={disabled}
-          aria-label={buttonLabel || title}
-          title={title}
+          aria-label={buttonLabel || modalTitle}
+          title={modalTitle}
         >
           <Icon name="trash" className="h-4 w-4" />
         </button>
       )}
 
-      <Modal isOpen={open} onClose={closeModal} title={title} size="sm" footer={footer}>
+      <Modal isOpen={open} onClose={closeModal} title={modalTitle} size="sm" footer={footer}>
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
             <Icon name="alert" className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1 space-y-3">
             <p className="text-sm font-medium leading-relaxed text-brand-900">
-              {PERMANENT_DELETE_WARNING}
+              {tr('delete.permanentWarning')}
             </p>
             {(recordType || label) && (
               <p className="text-sm text-brand-600">
@@ -146,21 +149,14 @@ export default function PermanentDeleteButton({
             {requiresTyping && step === 'confirm' && (
               <div className="space-y-2 rounded-lg border border-red-200 bg-red-50/60 p-3">
                 <p className="text-xs font-medium text-red-800">
-                  Final confirmation: type the member code
-                  {expected ? (
-                    <>
-                      {' '}
-                      <span className="font-mono font-bold">{expected}</span>
-                    </>
-                  ) : null}{' '}
-                  to unlock permanent deletion.
+                  {tr('delete.permanentTypePrompt', { label: expected || tr('members.code') })}
                 </p>
                 <Input
                   value={typed}
                   onChange={(event) => setTyped(event.target.value)}
-                  placeholder={expected || 'Member code'}
+                  placeholder={expected || tr('members.code')}
                   autoComplete="off"
-                  aria-label="Member code confirmation"
+                  aria-label={tr('delete.permanentDeleteTitle')}
                 />
               </div>
             )}
