@@ -4,10 +4,26 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient, ApiError } from './api';
 import { t } from './i18n';
 
+const RECORD_ERROR_KEYS = {
+  RECORD_NOT_DELETED: 'delete.error.RECORD_NOT_DELETED',
+  NOT_A_DELETION_ROOT: 'delete.error.NOT_A_DELETION_ROOT',
+  DELETION_BATCH_UNAVAILABLE: 'delete.error.DELETION_BATCH_UNAVAILABLE',
+  RESTORE_PARENT_DELETED: 'delete.error.RESTORE_PARENT_DELETED',
+  RESTORE_DUE_CONFLICT: 'delete.error.RESTORE_DUE_CONFLICT',
+  RESTORE_BATCH_INCOMPLETE: 'delete.error.RESTORE_BATCH_INCOMPLETE',
+  KYC_MEMBER_DELETED: 'delete.error.KYC_MEMBER_DELETED',
+  SELF_DELETION_FORBIDDEN: 'delete.error.SELF_DELETION_FORBIDDEN',
+  SUPER_ADMIN_DELETE_FORBIDDEN: 'delete.error.SUPER_ADMIN_DELETE_FORBIDDEN',
+  CONCURRENT_MODIFICATION: 'delete.error.CONCURRENT_MODIFICATION',
+  ROLE_NOT_ALLOWED: 'delete.error.ROLE_NOT_ALLOWED',
+};
+
 export function describeApiError(error) {
   if (error instanceof ApiError) {
     if (error.status === 0) return t('error.network');
     if (error.status === 401) return t('error.sessionExpired');
+    const recordKey = error.code && RECORD_ERROR_KEYS[error.code];
+    if (recordKey) return t(recordKey);
     if (error.status === 403) return t('error.forbidden');
     if (error.status === 404) return t('error.notFound');
     if (error.status === 409) {

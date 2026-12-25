@@ -12,6 +12,10 @@ if (typeof window !== 'undefined') {
   } catch {}
 }
 
+export function isSoftDeleteRole(role) {
+  return role === 'treasurer' || String(role || '').trim().toLowerCase() === 'admin';
+}
+
 export function translateError(error) {
   if (error instanceof ApiError) {
     if (error.code === 'INVALID_CREDENTIALS') return t('login.badCredentials');
@@ -142,6 +146,8 @@ export const useAuthStore = create(
 
         canManageMembers: () =>
           hasPermission('members.create') || hasPermission('members.edit'),
+
+        canSoftDelete: () => Boolean(get().user && isSoftDeleteRole(get().user.role)),
       };
     },
     {
@@ -171,5 +177,6 @@ export function useAuth() {
     canManageFinance: state.canManageFinance,
     canApprove: state.canApprove,
     canManageMembers: state.canManageMembers,
+    canSoftDelete: state.canSoftDelete,
   }));
 }
