@@ -8,6 +8,7 @@ import { useLang } from '@/lib/useLang';
 import { useApi } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import MemberDashboard from '@/components/dashboard/MemberDashboard';
+import SiteStatementCard from '@/components/dashboard/SiteStatementCard';
 import { Icon, Button, StatCard, PageHeader, EmptyState, Avatar, formatMoney, formatDate, amountWithTitle } from '@/components/ui/common';
 
 export default function DashboardPage() {
@@ -60,6 +61,8 @@ export default function DashboardPage() {
 
   const displayName = lang === 'bn' && user.nameBn ? user.nameBn : user.name;
   const roleLabel = tr(`role.${user.role}`);
+  const normalizedRole = String(user.role || '').trim().toLowerCase();
+  const canAccessSiteStatement = normalizedRole === 'super_admin' || normalizedRole === 'admin';
   const lastLogin = user.lastLoginAt
     ? formatDate(user.lastLoginAt, { time: true })
     : tr('common.na');
@@ -152,6 +155,9 @@ export default function DashboardPage() {
           ))}
         </div>
       </section>
+
+      {/* ── Full-Site Financial Statement Download (Super Admin / Admin only) ── */}
+      {canAccessSiteStatement && <SiteStatementCard />}
 
       {/* ── Pending Actions ── */}
       <section className="mt-8" aria-labelledby="pending-title">

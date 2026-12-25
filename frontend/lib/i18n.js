@@ -1829,6 +1829,28 @@ const en = {
   'role.3': 'President',
   'role.4': 'Super Admin',
 
+  // Full-site financial statement
+  'siteStatement.title': 'Full-Site Financial Statement',
+  'siteStatement.subtitle': 'Download a complete site-wide statement of savings, dues, expenses and payments.',
+  'siteStatement.scope': 'Includes all active site records for the selected period. Dates follow Dhaka time (UTC+6). PDF and CSV include summary totals and all four detail sections.',
+  'siteStatement.roleNote': 'Super Admin / Admin',
+  'siteStatement.mode': 'Period type',
+  'siteStatement.modeRange': 'Date range',
+  'siteStatement.modeYear': 'Year',
+  'siteStatement.from': 'From',
+  'siteStatement.to': 'To',
+  'siteStatement.year': 'Year',
+  'siteStatement.yearPlaceholder': 'e.g. 2026',
+  'siteStatement.downloadPdf': 'Download PDF',
+  'siteStatement.downloadCsv': 'Download CSV',
+  'siteStatement.downloadingPdf': 'Preparing PDF...',
+  'siteStatement.downloadingCsv': 'Preparing CSV...',
+  'siteStatement.errorRangeRequired': 'Select both a From and a To date.',
+  'siteStatement.errorRangeOrder': 'The From date must be on or before the To date.',
+  'siteStatement.errorYear': 'Enter a valid four-digit year between 1900 and 2100.',
+  'siteStatement.errorDownload': 'Could not download the statement. Please try again.',
+  'siteStatement.success': 'Statement downloaded.',
+
 };
 
 const bn = {
@@ -3596,6 +3618,28 @@ const bn = {
   'login.language': 'ভাষা',
   'login.secure': 'নিরাপদ সেশন · সেশন সুরক্ষিত',
   'login.secureNotice': 'আপনার সেশন নিরাপদ এনক্রিপশন দিয়ে সুরক্ষিত',
+
+  // Full-site financial statement
+  'siteStatement.title': 'সম্পূর্ণ সাইটের আর্থিক বিবরণী',
+  'siteStatement.subtitle': 'সঞ্চয়, বকেয়া, ব্যয় ও পেমেন্টের সম্পূর্ণ সাইট-ব্যাপী বিবরণী ডাউনলোড করুন।',
+  'siteStatement.scope': 'নির্বাচিত সময়ের সব সক্রিয় সাইট রেকর্ড এতে থাকে। তারিখগুলো ঢাকা সময় (UTC+৬) অনুযায়ী। PDF ও CSV-এ সারসংক্ষেপের মোট এবং চারটি বিস্তারিত তালিকা থাকে।',
+  'siteStatement.roleNote': 'সুপার অ্যাডমিন / অ্যাডমিন',
+  'siteStatement.mode': 'সময়ের ধরন',
+  'siteStatement.modeRange': 'তারিখ পরিসর',
+  'siteStatement.modeYear': 'বছর',
+  'siteStatement.from': 'শুরু',
+  'siteStatement.to': 'শেষ',
+  'siteStatement.year': 'বছর',
+  'siteStatement.yearPlaceholder': 'যেমন 2026',
+  'siteStatement.downloadPdf': 'PDF ডাউনলোড',
+  'siteStatement.downloadCsv': 'CSV ডাউনলোড',
+  'siteStatement.downloadingPdf': 'PDF তৈরি হচ্ছে...',
+  'siteStatement.downloadingCsv': 'CSV তৈরি হচ্ছে...',
+  'siteStatement.errorRangeRequired': 'শুরু ও শেষ — উভয় তারিখ নির্বাচন করুন।',
+  'siteStatement.errorRangeOrder': 'শুরুর তারিখ শেষ তারিখের সমান বা তার আগে হতে হবে।',
+  'siteStatement.errorYear': '1900 থেকে 2100 সালের মধ্যে একটি চার-সংখ্যার বছর লিখুন।',
+  'siteStatement.errorDownload': 'বিবরণী ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।',
+  'siteStatement.success': 'বিবরণী ডাউনলোড হয়েছে।',
 };
 const dictionaries = { en, bn };
 const STORAGE_KEY = 'shomiti.lang';
