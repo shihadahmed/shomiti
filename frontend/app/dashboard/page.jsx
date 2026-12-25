@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/auth';
@@ -9,7 +9,52 @@ import { useApi } from '@/lib/useApi';
 import AppShell from '@/components/layout/AppShell';
 import MemberDashboard from '@/components/dashboard/MemberDashboard';
 import SiteStatementCard from '@/components/dashboard/SiteStatementCard';
-import { Icon, Button, StatCard, PageHeader, EmptyState, Avatar, formatMoney, formatDate, amountWithTitle } from '@/components/ui/common';
+import {
+  Icon,
+  StatCard,
+  PageHeader,
+  EmptyState,
+  Avatar,
+  formatMoney,
+  formatDate,
+  amountWithTitle,
+} from '@/components/ui/common';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Role-based Dashboard Configuration
+function getRoleConfig(role) {
+  const normalized = String(role || '').toLowerCase();
+
+  if (normalized === 'super_admin') {
+    return {
+      key: 'super_admin',
+      showMetrics: ['totalMembers', 'totalSavings', 'todayCollection', 'monthCollection', 'totalDue', 'totalOverdue', 'totalExpenses', 'availableFund'],
+      showPending: ['pendingPaymentSlips', 'pendingExpenseApprovals', 'pendingApprovalRequests'],
+      showChart: true,
+      quickActions: ['addMember', 'newDeposit', 'approvals', 'newExpense'],
+    };
+  }
+
+  if (normalized === 'treasurer') {
+    return {
+      key: 'treasurer',
+      showMetrics: ['totalSavings', 'todayCollection', 'monthCollection', 'totalDue', 'totalOverdue', 'totalExpenses', 'availableFund'],
+      showPending: ['pendingPaymentSlips', 'pendingExpenseApprovals'],
+      showChart: true,
+      quickActions: ['newDeposit', 'approvals', 'newExpense'],
+    };
+  }
+
+  // admin, president, general_secretary or other staff roles
+  return {
+    key: 'staff',
+    showMetrics: ['totalMembers', 'totalSavings', 'monthCollection', 'totalDue', 'totalExpenses', 'availableFund'],
+    showPending: ['pendingPaymentSlips', 'pendingExpenseApprovals', 'pendingApprovalRequests'],
+    showChart: true,
+    quickActions: ['addMember', 'approvals', 'newExpense'],
+  };
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -20,8 +65,8 @@ export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(true);
 
-  const { data: metrics, loading, error, reload } = useApi('/dashboard', undefined, {
-    enabled: isAuthenticated,
+  const { data: metrics } = useApi('/dashboard', undefined, {
+    enabled: isAuthenticated && user?.role !== 'member',
   });
 
   useEffect(() => {
@@ -42,7 +87,7 @@ export default function DashboardPage() {
   if (!mounted || checking) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-brand-50">
-        <span className="flex h-16 w-16 animate-pulse items-center justify-center overflow-hidden rounded-2xl bg-brand-700 shadow-lg ring-4 ring-brand-100">
+        <span className="flex h-14 w-14 animate-pulse items-center justify-center overflow-hidden rounded-xl bg-brand-700 shadow-sm ring-4 ring-brand-100">
           <img src="/logo.png" alt="" className="h-full w-full object-cover" aria-hidden="true" />
         </span>
         <p className="text-sm text-brand-500">{tr('common.loading')}</p>
@@ -52,13 +97,11 @@ export default function DashboardPage() {
 
   if (!isAuthenticated || !user) return null;
 
-  // Render MemberDashboard for member role, AdminDashboard for staff/admin roles
-  const isMember = user.role === 'member';
-
-  if (isMember) {
+  if (user.role === 'member') {
     return <MemberDashboard />;
   }
 
+  const roleConfig = getRoleConfig(user.role);
   const displayName = lang === 'bn' && user.nameBn ? user.nameBn : user.name;
   const roleLabel = tr(`role.${user.role}`);
   const normalizedRole = String(user.role || '').trim().toLowerCase();
@@ -67,75 +110,78 @@ export default function DashboardPage() {
     ? formatDate(user.lastLoginAt, { time: true })
     : tr('common.na');
 
-  const statCards = metrics ? [
-    { label: tr('dashboard.totalMembers'), value: (metrics.totalMembers || 0).toLocaleString(), icon: 'users', tone: 'brand', href: '/members' },
-    { label: tr('dashboard.totalSavings'), ...amountWithTitle(metrics.totalSavingsBalance || 0), icon: 'wallet', tone: 'gold', href: '/savings' },
-    { label: tr('dashboard.todayCollection'), ...amountWithTitle(metrics.todayCollection || 0), icon: 'trendingUp', tone: 'sky', href: '/savings/transactions' },
-    { label: tr('dashboard.monthCollection'), ...amountWithTitle(metrics.monthCollection || 0), icon: 'calendar', tone: 'sky', href: '/savings/transactions' },
-    { label: tr('dashboard.totalDue'), ...amountWithTitle(metrics.totalDue || 0), icon: 'target', tone: 'rose', href: '/savings/dues' },
-    { label: tr('dashboard.totalOverdue'), ...amountWithTitle(metrics.totalOverdue || 0), icon: 'alert', tone: 'rose', href: '/savings/dues' },
-    { label: tr('dashboard.totalExpenses'), ...amountWithTitle(metrics.totalExpenses || 0), icon: 'calendar', tone: 'rose', href: '/expenses' },
-    { label: tr('dashboard.availableFund'), ...amountWithTitle(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/savings/transactions' },
-  ] : [];
+  const allStatCards = metrics ? {
+    totalMembers: { label: tr('dashboard.totalMembers'), value: (metrics.totalMembers || 0).toLocaleString(), icon: 'users', tone: 'brand', href: '/members' },
+    totalSavings: { label: tr('dashboard.totalSavings'), ...amountWithTitle(metrics.totalSavingsBalance || 0), icon: 'wallet', tone: 'gold', href: '/savings' },
+    todayCollection: { label: tr('dashboard.todayCollection'), ...amountWithTitle(metrics.todayCollection || 0), icon: 'trendingUp', tone: 'sky', href: '/savings/transactions' },
+    monthCollection: { label: tr('dashboard.monthCollection'), ...amountWithTitle(metrics.monthCollection || 0), icon: 'calendar', tone: 'sky', href: '/savings/transactions' },
+    totalDue: { label: tr('dashboard.totalDue'), ...amountWithTitle(metrics.totalDue || 0), icon: 'target', tone: 'rose', href: '/savings/dues' },
+    totalOverdue: { label: tr('dashboard.totalOverdue'), ...amountWithTitle(metrics.totalOverdue || 0), icon: 'alert', tone: 'rose', href: '/savings/dues' },
+    totalExpenses: { label: tr('dashboard.totalExpenses'), ...amountWithTitle(metrics.totalExpenses || 0), icon: 'calendar', tone: 'rose', href: '/expenses' },
+    availableFund: { label: tr('dashboard.availableFund'), ...amountWithTitle(metrics.availableFund || 0), icon: 'wallet', tone: 'gold', href: '/savings/transactions' },
+  } : {};
 
-  const pendingItems = metrics ? [
-    { label: tr('dashboard.pendingPaymentSlips'), value: metrics.pendingPaymentSlips || 0, icon: 'file', href: '/approvals/slips' },
-    { label: tr('dashboard.pendingExpenseApprovals'), value: metrics.pendingExpenseApprovals || 0, icon: 'shield', href: '/expenses' },
-    { label: tr('dashboard.pendingApprovalRequests'), value: metrics.pendingApprovalRequests || 0, icon: 'clock', href: '/approvals' },
-  ] : [];
+  const statCards = roleConfig.showMetrics
+    .map((key) => allStatCards[key])
+    .filter(Boolean);
 
-  const trend = metrics?.monthlyCollection?.slice(-6).map((row) => ({
-    label: `${String(row.month).padStart(2, '0')}/${row.year}`,
-    totalPaisa: row.totalPaisa,
-  })) || [];
+  const allPendingItems = metrics ? {
+    pendingPaymentSlips: { label: tr('dashboard.pendingPaymentSlips'), value: metrics.pendingPaymentSlips || 0, icon: 'file', href: '/approvals/slips' },
+    pendingExpenseApprovals: { label: tr('dashboard.pendingExpenseApprovals'), value: metrics.pendingExpenseApprovals || 0, icon: 'shield', href: '/expenses' },
+    pendingApprovalRequests: { label: tr('dashboard.pendingApprovalRequests'), value: metrics.pendingApprovalRequests || 0, icon: 'clock', href: '/approvals' },
+  } : {};
 
-  const maxTrend = trend.reduce((max, row) => Math.max(max, row.totalPaisa), 0) || 1;
+  const pendingItems = roleConfig.showPending
+    .map((key) => allPendingItems[key])
+    .filter(Boolean);
+
+  const allQuickActions = {
+    addMember: { icon: 'plus', title: tr('dashboard.addMember'), desc: tr('dashboard.addMemberDesc'), href: '/members/add' },
+    newDeposit: { icon: 'wallet', title: tr('dashboard.newDeposit'), desc: tr('dashboard.newDepositDesc'), href: '/savings/transactions?type=deposit' },
+    approvals: { icon: 'shield', title: tr('dashboard.approvals'), desc: tr('dashboard.approvalsDesc'), href: '/approvals' },
+    newExpense: { icon: 'calendar', title: tr('expenses.create'), desc: tr('dashboard.newExpenseDesc'), href: '/expenses/create' },
+  };
+
+  const quickActions = roleConfig.quickActions
+    .map((key) => allQuickActions[key])
+    .filter(Boolean);
 
   return (
     <AppShell>
-      {/* ── Welcome hero ── */}
-      <section className="auth-gradient relative overflow-hidden rounded-3xl p-6 text-white shadow-[0_34px_80px_-46px_rgba(45,21,27,0.8)] sm:p-9 fade-in">
-        <span className="auth-glow -left-16 -top-20 h-56 w-56 bg-gold-300/20" aria-hidden="true" />
-        <span className="auth-glow -bottom-24 right-0 h-64 w-64 bg-brand-600/60" aria-hidden="true" />
-        <span className="auth-ring -right-10 -top-16 h-64 w-64" aria-hidden="true" />
-        <span className="auth-ring right-10 top-4 h-40 w-40 border-gold-200/20" aria-hidden="true" />
-
-        <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+      {/* ── Clean Editorial Welcome Header (No Date Range here) ── */}
+      <section className="relative overflow-hidden rounded-2xl border border-brand-800 bg-brand-900 p-6 text-white sm:p-8">
+        <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-gold-200/25 bg-white/8 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-gold-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_2px_rgba(52,211,153,0.5)]" />
-              {tr('login.secure')}
-            </p>
-            <h1 className="text-balance text-2xl font-bold tracking-tight sm:text-[32px]">
-              {tr('dashboard.welcome', { name: displayName })}
-            </h1>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-brand-100/75">
-              {tr('dashboard.subtitle')}
-            </p>
-            <div className="mt-5 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-200/30 bg-gold-300/10 px-3 py-1 text-[11px] font-semibold text-gold-200">
-                <Icon name="shield" className="h-3.5 w-3.5" />
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {tr('login.secure')}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-gold-300/30 bg-gold-300/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-gold-200">
+                <Icon name="shield" className="h-3 w-3" />
                 {roleLabel}
               </span>
-              <span className="rounded-full border border-white/15 bg-white/8 px-3 py-1 text-[11px] text-brand-100/75">
-                {tr('shell.signedInAs')}: {user.email || user.phone}
-              </span>
             </div>
+            <h1 className="text-balance text-2xl font-bold tracking-tight sm:text-3xl">
+              {tr('dashboard.welcome', { name: displayName })}
+            </h1>
+            <p className="mt-1.5 max-w-xl text-sm text-brand-100/75">
+              {tr('dashboard.subtitle')}
+            </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-white/12 bg-white/8 p-3 pr-5 backdrop-blur">
+          <div className="flex shrink-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
             <Avatar name={displayName} src={user?.photo} size="lg" />
-            <div className="min-w-0 text-right">
-              <p className="truncate text-sm font-semibold">{displayName}</p>
-              <p className="text-[11px] text-brand-100/65">
-                {tr('dashboard.memberSince')} · {lastLogin}
-              </p>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-white">{displayName}</p>
+              <p className="text-[11px] text-brand-100/65">{user.email || user.phone}</p>
+              <p className="mt-0.5 text-[10px] text-gold-200/80">{lastLogin}</p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── Key Metrics ── */}
+      {/* ── Key Metrics Grid ── */}
       <section className="mt-8" aria-labelledby="metrics-title">
         <PageHeader
           title={tr('dashboard.funds')}
@@ -150,7 +196,7 @@ export default function DashboardPage() {
               icon={card.icon}
               tone={card.tone}
               href={card.href}
-              style={{ animationDelay: `${index * 60}ms` }}
+              style={{ animationDelay: `${index * 45}ms` }}
             />
           ))}
         </div>
@@ -159,145 +205,277 @@ export default function DashboardPage() {
       {/* ── Full-Site Financial Statement Download (Super Admin / Admin only) ── */}
       {canAccessSiteStatement && <SiteStatementCard />}
 
-      {/* ── Pending Actions ── */}
-      <section className="mt-8" aria-labelledby="pending-title">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="pending-title" className="text-lg font-semibold tracking-tight text-brand-900">
+      {/* ── 3 Separate Charts (Savings, Due, Expense) with their own Date Range & Monthly/Yearly toggle ── */}
+      {roleConfig.showChart && (
+        <section className="mt-8 space-y-6">
+          <SubjectChartCard
+            title={lang === 'bn' ? 'সেভিংস চার্ট' : 'Savings Overview'}
+            subtitle={lang === 'bn' ? 'তারিখ অনুযায়ী মাসিক ও বাৎসরিক সেভিংস' : 'Monthly & yearly savings by date range'}
+            barClass="bg-emerald-600"
+            badgeClass="border-emerald-200 bg-emerald-50 text-emerald-900"
+            dotClass="bg-emerald-600"
+            rawRows={metrics?.monthlyCollection || []}
+            lang={lang}
+            tr={tr}
+          />
+
+          <SubjectChartCard
+            title={lang === 'bn' ? 'ডিউ চার্ট' : 'Due Overview'}
+            subtitle={lang === 'bn' ? 'তারিখ অনুযায়ী মাসিক ও বাৎসরিক ডিউ' : 'Monthly & yearly dues by date range'}
+            barClass="bg-amber-500"
+            badgeClass="border-amber-200 bg-amber-50 text-amber-900"
+            dotClass="bg-amber-500"
+            rawRows={metrics?.monthlyDue || metrics?.monthlyDues || []}
+            lang={lang}
+            tr={tr}
+          />
+
+          <SubjectChartCard
+            title={lang === 'bn' ? 'খরচের চার্ট' : 'Expense Overview'}
+            subtitle={lang === 'bn' ? 'তারিখ অনুযায়ী মাসিক ও বাৎসরিক খরচ' : 'Monthly & yearly expenses by date range'}
+            barClass="bg-rose-600"
+            badgeClass="border-rose-200 bg-rose-50 text-rose-900"
+            dotClass="bg-rose-600"
+            rawRows={metrics?.monthlyExpense || metrics?.monthlyExpenses || []}
+            lang={lang}
+            tr={tr}
+          />
+        </section>
+      )}
+
+      {/* ── Pending Actions & Account Details Split ── */}
+      <div className="mt-8 grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <section className="xl:col-span-5" aria-labelledby="pending-title">
+          <div className="mb-3">
+            <h2 id="pending-title" className="text-base font-semibold tracking-tight text-brand-900">
               {tr('dashboard.pendingApprovals')}
             </h2>
-            <p className="mt-0.5 text-xs text-brand-500">
-              {tr('dashboard.pendingActionsSubtitle')}
-            </p>
+            <p className="text-xs text-brand-500">{tr('dashboard.pendingActionsSubtitle')}</p>
           </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          {pendingItems.map((item, index) => (
-            <StatCard
-              key={item.label}
-              label={item.label}
-              value={item.value.toString()}
-              icon={item.icon}
-              tone="rose"
-              href={item.href}
-              style={{ animationDelay: `${index * 80}ms` }}
-            />
-          ))}
-        </div>
-      </section>
-
-      {/* ── Savings Trend ── */}
-      <section className="mt-8" aria-labelledby="trend-title">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="trend-title" className="text-lg font-semibold tracking-tight text-brand-900">
-              {tr('dashboard.monthlyTrend')}
-            </h2>
-            <p className="mt-0.5 text-xs text-brand-500">
-              {tr('dashboard.trendSubtitle')}
-            </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-1">
+            {pendingItems.map((item, index) => (
+              <StatCard
+                key={item.label}
+                label={item.label}
+                value={item.value.toString()}
+                icon={item.icon}
+                tone="rose"
+                href={item.href}
+                style={{ animationDelay: `${index * 60}ms` }}
+              />
+            ))}
           </div>
-        </div>
+        </section>
 
-        <div className="rounded-2xl border border-brand-200 bg-white p-5 shadow-sm">
-          {trend.length === 0 ? (
-            <EmptyState
-              icon="trendingUp"
-              title={tr('dashboard.noTrendData')}
-              description={tr('dashboard.trendEmptyDesc')}
-              className="py-12"
-            />
-          ) : (
-            <div className="space-y-3">
-              {trend.map((row) => (
-                <div key={row.label} className="flex items-center gap-3">
-                  <span className="w-24 text-sm text-brand-500">{row.label}</span>
-                  <div className="flex-1 h-8 rounded-full bg-brand-100 overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-brand-700 to-gold-300 transition-all duration-500 ease-out"
-                      style={{ width: `${(row.totalPaisa / maxTrend) * 100}%` }}
-                    />
-                  </div>
-                  <span className="w-28 text-right text-sm font-mono font-semibold text-brand-900">
-                    {formatMoney(row.totalPaisa)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ── Account details ── */}
-      <section className="mt-8" aria-labelledby="account-title">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="account-title" className="text-lg font-semibold tracking-tight text-brand-900">
+        <section className="xl:col-span-7" aria-labelledby="account-title">
+          <div className="mb-3">
+            <h2 id="account-title" className="text-base font-semibold tracking-tight text-brand-900">
               {tr('members.account')}
             </h2>
-            <p className="mt-0.5 text-xs text-brand-500">
-              {tr('dashboard.accountDetailsSubtitle')}
-            </p>
+            <p className="text-xs text-brand-500">{tr('dashboard.accountDetailsSubtitle')}</p>
           </div>
-        </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <DetailCard label={tr('shell.signedInAs')} value={roleLabel} icon="shield" />
+            <DetailCard label={tr('members.email')} value={user.email || tr('common.na')} icon="globe" mono />
+            <DetailCard label={tr('members.phone')} value={user.phone || tr('common.na')} icon="phone" mono />
+            <DetailCard label={tr('dashboard.memberSince')} value={lastLogin} icon="clock" />
+          </div>
 
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 fade-in" style={{ animationDelay: '80ms' }}>
-          <DetailCard label={tr('shell.signedInAs')} value={roleLabel} icon="shield" />
-          <DetailCard label={tr('members.email')} value={user.email || tr('common.na')} icon="globe" mono />
-          <DetailCard label={tr('members.phone')} value={user.phone || tr('common.na')} icon="phone" mono />
-          <DetailCard label={tr('dashboard.memberSince')} value={lastLogin} icon="clock" />
-        </section>
-      </section>
-
-      {/* ── Quick Actions ── */}
-      <section className="mt-9" aria-labelledby="quick-title">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="quick-title" className="text-lg font-semibold tracking-tight text-brand-900">
+          <div className="mt-6">
+            <h2 id="quick-title" className="mb-3 text-base font-semibold tracking-tight text-brand-900">
               {tr('dashboard.quickActions')}
             </h2>
-            <p className="mt-0.5 text-xs text-brand-500">
-              {tr('dashboard.quickActionsSubtitle')}
-            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {quickActions.map((action) => (
+                <QuickAction
+                  key={action.href}
+                  icon={action.icon}
+                  title={action.title}
+                  desc={action.desc}
+                  href={action.href}
+                />
+              ))}
+            </div>
           </div>
+        </section>
+      </div>
+    </AppShell>
+  );
+}
+
+/* ── Reusable Chart Card (Independent Date Range + Monthly/Yearly Toggle) ── */
+function SubjectChartCard({
+  title,
+  subtitle,
+  barClass,
+  badgeClass,
+  dotClass,
+  rawRows,
+  lang,
+  tr,
+}) {
+  const [period, setPeriod] = useState('monthly'); // 'monthly' | 'yearly'
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
+  const { rows, total } = useMemo(() => {
+    const fromMonth = fromDate ? fromDate.slice(0, 7) : '';
+    const toMonth = toDate ? toDate.slice(0, 7) : '';
+
+    // Filter rows by the chart's own date range
+    const filtered = (rawRows || []).filter((row) => {
+      const key = `${row.year}-${String(row.month || 1).padStart(2, '0')}`;
+      if (fromMonth && key < fromMonth) return false;
+      if (toMonth && key > toMonth) return false;
+      return true;
+    });
+
+    const map = new Map();
+    let sum = 0;
+
+    filtered.forEach((row) => {
+      const value = row.totalPaisa || 0;
+      sum += value;
+
+      if (period === 'monthly') {
+        const key = `${row.year}-${String(row.month || 1).padStart(2, '0')}`;
+        const label = `${MONTH_NAMES[(row.month || 1) - 1]} ${String(row.year).slice(-2)}`;
+        const prev = map.get(key) || { key, label, value: 0 };
+        prev.value += value;
+        map.set(key, prev);
+      } else {
+        const key = String(row.year);
+        const prev = map.get(key) || { key, label: key, value: 0 };
+        prev.value += value;
+        map.set(key, prev);
+      }
+    });
+
+    const sorted = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+    return {
+      rows: period === 'monthly' && !fromDate && !toDate ? sorted.slice(-12) : sorted,
+      total: sum,
+    };
+  }, [rawRows, period, fromDate, toDate]);
+
+  const maxValue = rows.reduce((max, r) => Math.max(max, r.value), 0) || 1;
+  const hasFilter = Boolean(fromDate || toDate);
+
+  return (
+    <div className="rounded-2xl border border-brand-200 bg-white p-5 shadow-sm sm:p-6">
+      {/* Header + Controls */}
+      <div className="flex flex-col gap-4 border-b border-brand-100 pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className={`h-2.5 w-2.5 rounded-sm ${dotClass}`} />
+            <h2 className="text-base font-semibold tracking-tight text-brand-900">{title}</h2>
+            <span className={`rounded-md border px-2.5 py-0.5 font-mono text-xs font-bold ${badgeClass}`}>
+              {formatMoney(total)}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-brand-500">{subtitle}</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <QuickAction
-            icon="plus"
-            title={tr('dashboard.addMember')}
-            desc={tr('dashboard.addMemberDesc')}
-            href="/members/add"
-          />
-          <QuickAction
-            icon="wallet"
-            title={tr('dashboard.newDeposit')}
-            desc={tr('dashboard.newDepositDesc')}
-            href="/savings/transactions?type=deposit"
-          />
-          <QuickAction
-            icon="shield"
-            title={tr('dashboard.approvals')}
-            desc={tr('dashboard.approvalsDesc')}
-            href="/approvals"
-          />
-          <QuickAction
-            icon="calendar"
-            title={tr('expenses.create')}
-            desc={tr('dashboard.newExpenseDesc')}
-            href="/expenses/create"
-          />
+        {/* Independent Date Range + Monthly/Yearly Toggle */}
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+              {lang === 'bn' ? 'শুরু' : 'From'}
+            </label>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="rounded-lg border border-brand-200 bg-brand-50/60 px-2.5 py-1.5 text-xs text-brand-900 outline-none focus:border-brand-500"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+              {lang === 'bn' ? 'শেষ' : 'To'}
+            </label>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="rounded-lg border border-brand-200 bg-brand-50/60 px-2.5 py-1.5 text-xs text-brand-900 outline-none focus:border-brand-500"
+            />
+          </div>
+          {hasFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setFromDate('');
+                setToDate('');
+              }}
+              className="rounded-lg border border-brand-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+            >
+              {lang === 'bn' ? 'রিসেট' : 'Reset'}
+            </button>
+          )}
+          <div className="inline-flex rounded-lg border border-brand-200 bg-brand-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => setPeriod('monthly')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                period === 'monthly' ? 'bg-brand-900 text-white' : 'text-brand-600 hover:text-brand-900'
+              }`}
+            >
+              {lang === 'bn' ? 'মাসিক' : 'Monthly'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeriod('yearly')}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                period === 'yearly' ? 'bg-brand-900 text-white' : 'text-brand-600 hover:text-brand-900'
+              }`}
+            >
+              {lang === 'bn' ? 'বাৎসরিক' : 'Yearly'}
+            </button>
+          </div>
         </div>
-      </section>
-    </AppShell>
+      </div>
+
+      {/* Chart Area */}
+      <div className="mt-5">
+        {rows.length === 0 ? (
+          <EmptyState
+            icon="trendingUp"
+            title={tr('dashboard.noTrendData')}
+            description={tr('dashboard.trendEmptyDesc')}
+            className="py-10"
+          />
+        ) : (
+          <div className="overflow-x-auto pb-2">
+            <div className="flex min-w-[420px] items-end justify-between gap-3 pt-6" style={{ height: '220px' }}>
+              {rows.map((row) => {
+                const heightPct = Math.max((row.value / maxValue) * 100, row.value > 0 ? 4 : 0);
+                return (
+                  <div key={row.key} className="group flex h-full flex-1 flex-col items-center justify-end gap-2">
+                    <div className="flex h-full w-full items-end justify-center border-b border-brand-200 px-1 pb-1">
+                      <div
+                        title={`${row.label}: ${formatMoney(row.value)}`}
+                        className={`w-full max-w-[36px] rounded-t-md transition-all duration-300 group-hover:opacity-85 ${barClass}`}
+                        style={{ height: `${heightPct}%` }}
+                      />
+                    </div>
+                    <span className="whitespace-nowrap text-[11px] font-medium text-brand-500">
+                      {row.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
 function DetailCard({ label, value, icon, mono = false }) {
   return (
-    <div className="flex items-start gap-3 rounded-2xl border border-brand-200 bg-white p-4 shadow-sm">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-200/70">
+    <div className="flex items-start gap-3 rounded-xl border border-brand-200 bg-white p-4">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200/70">
         <Icon name={icon} className="h-4 w-4" />
       </span>
       <div className="min-w-0">
@@ -314,16 +492,15 @@ function QuickAction({ icon, title, desc, href }) {
   return (
     <Link
       href={href}
-      className="group relative overflow-hidden rounded-2xl border border-brand-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md"
+      className="group relative flex items-start gap-3.5 overflow-hidden rounded-xl border border-brand-200 bg-white p-4 transition hover:border-brand-400 hover:bg-brand-50/40"
     >
-      <div className="flex items-start justify-between gap-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-100 text-brand-700 transition group-hover:bg-brand-700 group-hover:text-gold-300">
-          <Icon name={icon} className="h-5 w-5" />
-        </span>
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-100 text-brand-700 transition group-hover:bg-brand-900 group-hover:text-gold-300">
+        <Icon name={icon} className="h-5 w-5" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-brand-900">{title}</p>
+        <p className="mt-0.5 text-xs text-brand-500">{desc}</p>
       </div>
-      <p className="mt-4 text-sm font-semibold text-brand-900">{title}</p>
-      <p className="mt-0.5 text-xs text-brand-500">{desc}</p>
-      <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left scale-x-0 bg-gradient-to-r from-brand-700 to-gold-300 transition-transform duration-300 group-hover:scale-x-100" />
     </Link>
   );
 }
