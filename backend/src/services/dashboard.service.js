@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Member from '../models/Member.js';
 import SavingsAccount from '../models/SavingsAccount.js';
 import SavingsTransaction from '../models/SavingsTransaction.js';
@@ -5,9 +6,18 @@ import SavingsDue from '../models/SavingsDue.js';
 import Expense from '../models/Expense.js';
 import Payment from '../models/Payment.js';
 import ApprovalRequest from '../models/ApprovalRequest.js';
-import { EXPENSE_STATUS, MEMBER_STATUS, PAYMENT_STATUS, TRANSACTION_STATUS, TRANSACTION_TYPES, SAVINGS_DUE_STATUS } from '../config/constants.js';
+import MemberSavingsAccount from '../models/MemberSavingsAccount.js';
+import {
+  EXPENSE_STATUS,
+  MEMBER_SAVINGS_ACCOUNT_STATUS,
+  MEMBER_STATUS,
+  PAYMENT_STATUS,
+  TRANSACTION_STATUS,
+  TRANSACTION_TYPES,
+  SAVINGS_DUE_STATUS,
+} from '../config/constants.js';
 import { ensureCurrentPeriodDues, refreshOverdueDuesIfNeeded } from './savings.service.js';
-import { getMonthlySavingsState } from './monthly-savings.service.js';
+import { getAllMonthlySavingsStates } from './monthly-savings.service.js';
 import { runReminderSafetyNet } from './savings-reminder.service.js';
 
 const PENDING_EXPENSE_STATUSES = [
@@ -47,6 +57,8 @@ export async function getDashboardMetrics(actor, req) {
     todayCollectionAgg,
     monthCollectionAgg,
     monthlyCollection,
+    monthlyDueAgg,
+    monthlyExpenseAgg,
     dueAgg,
     pendingDueCount,
     expenseAgg,
@@ -95,6 +107,47 @@ export async function getDashboardMetrics(actor, req) {
           _id: {
             year: { $year: '$createdAt' },
             month: { $month: '$createdAt' },
+          },
+          totalPaisa: { $sum: '$amountPaisa' },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { '_id.year': 1, '_id.month': 1 } },
+    ]),
+    SavingsDue.aggregate([
+      {
+        $match: {
+          status: { $in: [SAVINGS_DUE_STATUS.DUE, SAVINGS_DUE_STATUS.OVERDUE, SAVINGS_DUE_STATUS.PAID] },
+          dueDate: { $gte: sixMonthsAgo },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            year: { $year: '$dueDate' },
+            month: { $month: '$dueDate' },
+          },
+          totalPaisa: { $sum: '$totalDuePaisa' },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { '_id.year': 1, '_id.month': 1 } },
+    ]),
+    Expense.aggregate([
+      {
+        $match: {
+          status: EXPENSE_STATUS.APPROVED,
+          $or: [
+            { expenseDate: { $gte: sixMonthsAgo } },
+            { expenseDate: null, createdAt: { $gte: sixMonthsAgo } },
+          ],
+        },
+      },
+      {
+        $group: {
+          _id: {
+            year: { $year: { $ifNull: ['$expenseDate', '$createdAt'] } },
+            month: { $month: { $ifNull: ['$expenseDate', '$createdAt'] } },
           },
           totalPaisa: { $sum: '$amountPaisa' },
           count: { $sum: 1 },
@@ -153,6 +206,20 @@ export async function getDashboardMetrics(actor, req) {
     todayCollection,
     monthCollection,
     monthlyCollection: monthlyCollection.map((row) => ({
+      year: row._id.year,
+      month: row._id.month,
+      period: `${row._id.year}-${String(row._id.month).padStart(2, '0')}`,
+      totalPaisa: row.totalPaisa,
+      count: row.count,
+    })),
+    monthlyDue: monthlyDueAgg.map((row) => ({
+      year: row._id.year,
+      month: row._id.month,
+      period: `${row._id.year}-${String(row._id.month).padStart(2, '0')}`,
+      totalPaisa: row.totalPaisa,
+      count: row.count,
+    })),
+    monthlyExpense: monthlyExpenseAgg.map((row) => ({
       year: row._id.year,
       month: row._id.month,
       period: `${row._id.year}-${String(row._id.month).padStart(2, '0')}`,
@@ -228,10 +295,46 @@ export async function getMemberDashboard(memberId, actor, req) {
   await ensureCurrentPeriodDues(actor, req);
   await refreshOverdueDuesIfNeeded();
 
-  const monthly = await getMonthlySavingsState(memberId);
+  const monthlySavings = await getAllMonthlySavingsStates(memberId);
+  const monthlySummary = monthlySavings.reduce(
+    (summary, account) => {
+      const accountSummary = account.summary || {};
+      summary.unpaidCount += accountSummary.unpaidCount || 0;
+      summary.dueCount += accountSummary.dueCount || 0;
+      summary.overdueCount += accountSummary.overdueCount || 0;
+      summary.pendingCount += accountSummary.pendingCount || 0;
+      summary.principalPaisa += accountSummary.principalPaisa || 0;
+      summary.lateFeePaisa += accountSummary.lateFeePaisa || 0;
+      summary.totalPaisa += accountSummary.totalPaisa || 0;
+      summary.dueTotalPaisa += accountSummary.dueTotalPaisa || 0;
+      summary.overdueTotalPaisa += accountSummary.overdueTotalPaisa || 0;
+      return summary;
+    },
+    {
+      unpaidCount: 0,
+      dueCount: 0,
+      overdueCount: 0,
+      pendingCount: 0,
+      principalPaisa: 0,
+      lateFeePaisa: 0,
+      totalPaisa: 0,
+      dueTotalPaisa: 0,
+      overdueTotalPaisa: 0,
+    },
+  );
+  const firstMonthlySummary = monthlySavings[0]?.summary || {};
+  monthlySummary.currentPeriod = firstMonthlySummary.currentPeriod || null;
+  monthlySummary.deadline = firstMonthlySummary.deadline || null;
+  monthlySummary.dueDay = firstMonthlySummary.dueDay ?? null;
+  monthlySummary.lateFeePercent = firstMonthlySummary.lateFeePercent ?? null;
+  monthlySummary.reminderWindowOpen = Boolean(firstMonthlySummary.reminderWindowOpen);
+
   await runReminderSafetyNet(actor, req).catch(() => {});
 
-  const [accounts, duesResult, transactionsResult] = await Promise.all([
+  const memberObjectId = new mongoose.Types.ObjectId(String(memberId));
+  const monthStart = startOfMonth();
+
+  const [accounts, duesResult, transactionsResult, monthlyDepositsAgg, savingsAccounts] = await Promise.all([
     SavingsAccount.find({ member: memberId }).sort({ createdAt: 1 }).lean(),
     SavingsDue.find({
       member: memberId,
@@ -252,19 +355,29 @@ export async function getMemberDashboard(memberId, actor, req) {
       .populate('savingsDue', 'dueNo period')
       .populate('postedBy', 'name')
       .lean(),
+    SavingsTransaction.aggregate([
+      {
+        $match: {
+          member: memberObjectId,
+          status: TRANSACTION_STATUS.POSTED,
+          type: TRANSACTION_TYPES.DEPOSIT,
+          createdAt: { $gte: monthStart },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$amountPaisa' } } },
+    ]),
+    MemberSavingsAccount.find({
+      member: memberId,
+      status: MEMBER_SAVINGS_ACCOUNT_STATUS.APPROVED,
+    })
+      .sort({ accountNumber: 1 })
+      .lean(),
   ]);
 
   // Calculate savings summary
   const totalBalance = accounts.reduce((sum, acc) => sum + (acc.balancePaisa || 0), 0);
   const activeAccounts = accounts.filter((acc) => acc.status === 'active').length;
-
-  // Calculate monthly deposits (current month)
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
-  const monthlyDeposits = transactionsResult
-    .filter((txn) => txn.type === TRANSACTION_TYPES.DEPOSIT && new Date(txn.createdAt) >= startOfMonth)
-    .reduce((sum, txn) => sum + (txn.amountPaisa || 0), 0);
+  const monthlyDeposits = monthlyDepositsAgg[0]?.total || 0;
 
   // Dues summary (real dues only, excluding unpaid monthly)
   const overdueDues = duesResult.filter((d) => d.status === SAVINGS_DUE_STATUS.OVERDUE);
@@ -272,12 +385,12 @@ export async function getMemberDashboard(memberId, actor, req) {
   const totalOverdueAmount = overdueDues.reduce((sum, d) => sum + (d.totalDuePaisa || 0), 0);
   const totalDueAmount = dueDues.reduce((sum, d) => sum + (d.totalDuePaisa || 0), 0);
 
-  // Merge with computed monthly obligations
-  const mergedOverdueCount = overdueDues.length + monthly.summary.overdueCount;
-  const mergedOverdueAmount = totalOverdueAmount + monthly.summary.overdueTotalPaisa;
-  const mergedDueCount = dueDues.length + monthly.summary.dueCount;
-  const mergedDueAmount = totalDueAmount + monthly.summary.dueTotalPaisa;
-  const mergedTotalItems = duesResult.length + monthly.summary.unpaidCount;
+  // Merge with computed monthly obligations across all savings accounts
+  const mergedOverdueCount = overdueDues.length + monthlySummary.overdueCount;
+  const mergedOverdueAmount = totalOverdueAmount + monthlySummary.overdueTotalPaisa;
+  const mergedDueCount = dueDues.length + monthlySummary.dueCount;
+  const mergedDueAmount = totalDueAmount + monthlySummary.dueTotalPaisa;
+  const mergedTotalItems = duesResult.length + monthlySummary.unpaidCount;
   const mergedTotalAmount = mergedOverdueAmount + mergedDueAmount;
 
   return {
@@ -300,7 +413,14 @@ export async function getMemberDashboard(memberId, actor, req) {
         totalAmount: mergedTotalAmount,
       },
     },
-    monthlySavings: monthly,
+    monthlySavings,
+    monthlySummary,
+    savingsAccounts: savingsAccounts.map((acc) => ({
+      _id: acc._id,
+      accountNumber: acc.accountNumber,
+      startPeriod: acc.startPeriod,
+      status: acc.status,
+    })),
     transactions: {
       items: transactionsResult.map((txn) => ({
         _id: txn._id,
@@ -315,8 +435,8 @@ export async function getMemberDashboard(memberId, actor, req) {
       })),
       summary: {
         monthlyDeposits,
-        totalBalance: accounts.reduce((sum, acc) => sum + (acc.balancePaisa || 0), 0),
-        activeAccounts: accounts.filter((acc) => acc.status === 'active').length,
+        totalBalance,
+        activeAccounts,
       },
     },
   };
