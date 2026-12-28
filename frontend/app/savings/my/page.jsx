@@ -225,7 +225,7 @@ export default function MySavingsPage() {
                 <div className="flex items-start justify-between">
                   <div>
                     <p className="text-sm font-medium text-brand-600 uppercase tracking-wide">
-                      {acc.type === 'monthly' ? tr('savings.monthly') : acc.type === 'half_yearly' ? tr('savings.halfYearly') : tr('savings.oneTime')}
+                      {acc.type === 'monthly' ? tr('savings.monthly') : acc.type === 'half_yearly' ? tr('savings.halfYearly') : tr('common.balance')}
                     </p>
                     <p className="mt-1 text-lg font-bold text-brand-900 font-mono">{formatMoney(acc.balancePaisa)}</p>
                     <p className="mt-0.5 text-xs text-brand-500 font-mono">{acc.accountNo}</p>
