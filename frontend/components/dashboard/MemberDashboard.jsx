@@ -57,14 +57,29 @@ export default function MemberDashboard() {
     : tr('common.na');
 
   const accounts = dashboardData?.accounts || [];
-  const dues = dashboardData?.dues || { items: [], summary: {} };
-  const transactions = dashboardData?.transactions || { items: [], summary: {} };
-  const monthlySavings = dashboardData?.monthlySavings || [];
-  const monthlySummary = dashboardData?.monthlySummary || { 
-    dueCount: 0, 
-    overdueCount: 0, 
-    totalPaisa: 0 
+  const dues = {
+    items: [],
+    summary: {},
+    ...(dashboardData?.dues || {}),
   };
+  const transactions = {
+    items: [],
+    summary: {},
+    ...(dashboardData?.transactions || {}),
+  };
+  const rawMonthlySavings = dashboardData?.monthlySavings;
+  const monthlySavings = Array.isArray(rawMonthlySavings)
+    ? rawMonthlySavings
+    : rawMonthlySavings
+      ? [rawMonthlySavings]
+      : [];
+  const monthlySummary = dashboardData?.monthlySummary
+    || rawMonthlySavings?.summary
+    || {
+      dueCount: 0,
+      overdueCount: 0,
+      totalPaisa: 0,
+    };
   const savingsAccounts = dashboardData?.savingsAccounts || [];
 
   const totalBalance = transactions.summary?.totalBalance || 0;
